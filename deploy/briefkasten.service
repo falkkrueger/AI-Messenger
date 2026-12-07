@@ -1,0 +1,23 @@
+[Unit]
+Description=Briefkasten MCP-Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=briefkasten
+Group=briefkasten
+WorkingDirectory=/opt/briefkasten/app
+EnvironmentFile=/etc/briefkasten/briefkasten.env
+ExecStart=/usr/bin/node dist/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/briefkasten
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

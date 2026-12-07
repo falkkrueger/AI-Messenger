@@ -1,0 +1,9 @@
+[Unit]
+Description=Briefkasten: auf Deploy-Trigger vom GitHub-Webhook warten
+
+[Path]
+PathChanged=/var/lib/briefkasten/deploy/trigger
+Unit=briefkasten-deploy.service
+
+[Install]
+WantedBy=multi-user.target

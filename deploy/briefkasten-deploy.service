@@ -1,0 +1,6 @@
+[Unit]
+Description=Briefkasten: neuen Stand von GitHub holen, bauen, neu starten
+
+[Service]
+Type=oneshot
+ExecStart=/opt/briefkasten/app/deploy/deploy.sh
