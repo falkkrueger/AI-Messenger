@@ -1,5 +1,5 @@
 [Unit]
-Description=Briefkasten: auf Deploy-Trigger vom GitHub-Webhook warten
+Description=AI Messenger: wait for the deploy trigger from the GitHub webhook
 
 [Path]
 PathChanged=/var/lib/briefkasten/deploy/trigger

@@ -1,0 +1,15 @@
+# Nichts Privates oder Lokales ins Image
+betrieb/
+.git/
+.github/
+node_modules/
+dist/
+data/
+*.db
+*.db-*
+.env
+tests/
+scripts/
+deploy/
+docs/
+README.md

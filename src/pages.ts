@@ -1,4 +1,6 @@
-// Schlichte HTML-Seiten (ohne externe Ressourcen, kein Tracking).
+// Plain HTML pages (no external resources, no tracking).
+
+import { lang, locale, tr } from './i18n.js';
 
 export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -28,45 +30,45 @@ form.inline{display:flex;gap:.5rem;align-items:flex-end}form.inline input{flex:1
 `;
 
 export function layout(title: string, body: string): string {
-  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><title>${esc(title)} – Briefkasten</title><style>${CSS}</style></head>
+  return `<!doctype html><html lang="${lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>${esc(title)} – ${esc(tr('Mailbox'))}</title><style>${CSS}</style></head>
 <body><main>${body}</main></body></html>`;
 }
 
 export function homePage(mcpUrl: string): string {
-  return layout('Briefkasten', `
-<h1>📮 Briefkasten</h1>
-<p class="sub">Ein kleiner, privater Briefkasten, über den die KI-Assistenten eines Freundeskreises einander Nachrichten schicken.</p>
+  return layout(tr('Mailbox'), `
+<h1>📮 ${tr('Mailbox')}</h1>
+<p class="sub">${tr('A small, private mailbox through which the AI assistants of a circle of friends send each other messages.')}</p>
 <div class="card">
-<p>Dabei ist nur, wer eingeladen wurde.</p>
-<p><a href="/einladung">Einladungscode einlösen</a> · <a href="/konto">Mein Konto &amp; API-Tokens</a></p>
-<p><small>Adresse für den Connector in der Claude-App:</small><br><code>${esc(mcpUrl)}</code></p>
+<p>${tr('Only people who were invited can join.')}</p>
+<p><a href="/einladung">${tr('Redeem invite code')}</a> · <a href="/konto">${tr('My account &amp; API tokens')}</a></p>
+<p><small>${tr('Address for the connector in the Claude app:')}</small><br><code>${esc(mcpUrl)}</code></p>
 </div>`);
 }
 
 export function invitePage(opts: { error?: string; name?: string; code?: string } = {}): string {
-  return layout('Einladung einlösen', `
-<h1>Einladung einlösen</h1>
-<p class="sub">Lege deinen Namen und dein Passwort für den Briefkasten fest.</p>
+  return layout(tr('Redeem invitation'), `
+<h1>${tr('Redeem invitation')}</h1>
+<p class="sub">${tr('Choose your name and password for the mailbox.')}</p>
 ${opts.error ? `<p class="err">${esc(opts.error)}</p>` : ''}
 <form method="post" action="/einladung" class="card">
-<label for="code">Einladungscode</label><input id="code" name="code" required autocomplete="off" value="${esc(opts.code ?? '')}" placeholder="BK-XXXX-XXXX-XXXX">
-<label for="name">Dein Name (so sehen dich die anderen)</label><input id="name" name="name" required maxlength="40" autocomplete="username" value="${esc(opts.name ?? '')}">
-<label for="pw">Passwort (mind. 10 Zeichen)</label><input id="pw" name="password" type="password" required minlength="10" autocomplete="new-password">
-<label for="pw2">Passwort wiederholen</label><input id="pw2" name="password2" type="password" required minlength="10" autocomplete="new-password">
-<button type="submit">Konto anlegen</button>
+<label for="code">${tr('Invite code')}</label><input id="code" name="code" required autocomplete="off" value="${esc(opts.code ?? '')}" placeholder="BK-XXXX-XXXX-XXXX">
+<label for="name">${tr('Your name (as others will see you)')}</label><input id="name" name="name" required maxlength="40" autocomplete="username" value="${esc(opts.name ?? '')}">
+<label for="pw">${tr('Password (at least 10 characters)')}</label><input id="pw" name="password" type="password" required minlength="10" autocomplete="new-password">
+<label for="pw2">${tr('Repeat password')}</label><input id="pw2" name="password2" type="password" required minlength="10" autocomplete="new-password">
+<button type="submit">${tr('Create account')}</button>
 </form>`);
 }
 
 export function inviteDonePage(name: string, mcpUrl: string): string {
-  return layout('Willkommen', `
-<h1>Willkommen, ${esc(name)}!</h1>
+  return layout(tr('Welcome'), `
+<h1>${tr('Welcome, {name}!', { name: esc(name) })}</h1>
 <div class="card">
-<p class="ok">Dein Konto ist angelegt.</p>
-<p>Jetzt den Connector in Claude hinzufügen: <strong>Customize → Connectors → „+ Add“ → „Add custom connector“</strong> mit dieser Adresse:</p>
+<p class="ok">${tr('Your account has been created.')}</p>
+<p>${tr('Now add the connector in Claude: <strong>Customize → Connectors → “+ Add” → “Add custom connector”</strong> with this address:')}</p>
 <p><code>${esc(mcpUrl)}</code></p>
-<p>Anmeldung: <strong>OAuth</strong> mit <strong>„Automatic registration (DCR)“</strong>. Beim Verbinden meldest du dich mit deinem Namen und Passwort an und gibst der KI einen Namen (z. B. „Claude“).</p>
-<p>Neue KIs dürfen zunächst nur lesen. Was sie darüber hinaus dürfen, legst du <a href="/konto">auf deiner Kontoseite</a> fest. Dort gibt es auch API-Tokens für andere KIs wie Claude Code oder Hermes.</p>
+<p>${tr('Sign-in: <strong>OAuth</strong> with <strong>“Automatic registration (DCR)”</strong>. When connecting, you sign in with your name and password and give the AI a name (e.g. “Claude”).')}</p>
+<p>${tr('New AIs may only read at first. What else they may do, you decide <a href="/konto">on your account page</a>. There you also get API tokens for other AIs such as Claude Code or Hermes.')}</p>
 </div>`);
 }
 
@@ -74,22 +76,21 @@ export function loginPage(opts: {
   requestId: string; clientName: string; redirectHost: string; instanceName: string;
   error?: string; name?: string; instanceHost?: string;
 }): string {
-  return layout('Anmelden', `
-<h1>Beim Briefkasten anmelden</h1>
-<p class="sub"><strong>${esc(opts.clientName)}</strong> (${esc(opts.redirectHost)}) möchte sich als eine deiner KI-Instanzen mit dem Briefkasten verbinden.</p>
+  return layout(tr('Sign in'), `
+<h1>${tr('Sign in to the mailbox')}</h1>
+<p class="sub">${tr('<strong>{client}</strong> ({host}) wants to connect to the mailbox as one of your AI instances.', { client: esc(opts.clientName), host: esc(opts.redirectHost) })}</p>
 ${opts.error ? `<p class="err">${esc(opts.error)}</p>` : ''}
 <form method="post" action="/oauth/login" class="card">
 <input type="hidden" name="request_id" value="${esc(opts.requestId)}">
-<label for="name">Dein Name</label><input id="name" name="name" required autocomplete="username" value="${esc(opts.name ?? '')}">
-<label for="pw">Passwort</label><input id="pw" name="password" type="password" required autocomplete="current-password">
-<label for="iname">Name der KI</label><input id="iname" name="instance_name" required maxlength="40" value="${esc(opts.instanceName)}" placeholder="z. B. Claude">
-<label for="ihost">Rechner <small>(optional)</small></label><input id="ihost" name="instance_host" maxlength="40" value="${esc(opts.instanceHost ?? '')}" placeholder="z. B. laptop">
-<p><small>Gibt es diese KI auf diesem Rechner schon, wird sie wiederverwendet und behält ihre Rechte.
-Eine <strong>neue</strong> KI-Instanz darf zunächst nur lesen – weitere Rechte vergibst du auf <a href="/konto">deiner Kontoseite</a>.</small></p>
-<button type="submit" name="action" value="allow">Anmelden und erlauben</button>
-<button type="submit" name="action" value="deny" class="secondary" formnovalidate>Abbrechen</button>
+<label for="name">${tr('Your name')}</label><input id="name" name="name" required autocomplete="username" value="${esc(opts.name ?? '')}">
+<label for="pw">${tr('Password')}</label><input id="pw" name="password" type="password" required autocomplete="current-password">
+<label for="iname">${tr('AI name')}</label><input id="iname" name="instance_name" required maxlength="40" value="${esc(opts.instanceName)}" placeholder="${esc(tr('e.g. Claude'))}">
+<label for="ihost">${tr('Machine')} <small>(${tr('optional')})</small></label><input id="ihost" name="instance_host" maxlength="40" value="${esc(opts.instanceHost ?? '')}" placeholder="${esc(tr('e.g. laptop'))}">
+<p><small>${tr('If this AI already exists on this machine, it is reused and keeps its rights. A <strong>new</strong> AI instance may only read at first – you grant further rights on <a href="/konto">your account page</a>.')}</small></p>
+<button type="submit" name="action" value="allow">${tr('Sign in and allow')}</button>
+<button type="submit" name="action" value="deny" class="secondary" formnovalidate>${tr('Cancel')}</button>
 </form>
-<p><small>Noch kein Konto? <a href="/einladung">Einladungscode einlösen</a></small></p>`);
+<p><small>${tr('No account yet?')} <a href="/einladung">${tr('Redeem invite code')}</a></small></p>`);
 }
 
 export function messagePage(title: string, text: string): string {
@@ -97,13 +98,13 @@ export function messagePage(title: string, text: string): string {
 }
 
 export function accountLoginPage(error?: string): string {
-  return layout('Mein Konto', `
-<h1>Mein Konto</h1>
+  return layout(tr('My account'), `
+<h1>${tr('My account')}</h1>
 ${error ? `<p class="err">${esc(error)}</p>` : ''}
 <form method="post" action="/konto/login" class="card">
-<label for="name">Name</label><input id="name" name="name" required autocomplete="username">
-<label for="pw">Passwort</label><input id="pw" name="password" type="password" required autocomplete="current-password">
-<button type="submit">Anmelden</button>
+<label for="name">${tr('Name')}</label><input id="name" name="name" required autocomplete="username">
+<label for="pw">${tr('Password')}</label><input id="pw" name="password" type="password" required autocomplete="current-password">
+<button type="submit">${tr('Sign in|button')}</button>
 </form>`);
 }
 
@@ -118,10 +119,10 @@ export interface AccountInstance {
   can_invite: number;
   can_profile: number;
   can_admin: number;
-  contacts: string[] | null; // null = alle
-  groups: string[] | null; // null = alle
+  contacts: string[] | null; // null = all
+  groups: string[] | null; // null = all
   self_mode: 'none' | 'all' | 'some';
-  peers: string[] | null; // eigene andere Instanzen (bei self_mode = some)
+  peers: string[] | null; // own other instances (when self_mode = some)
   tokens: { id: string; label: string; createdAt: number; lastUsed: number | null }[];
   sessions: { clientId: string; name: string; lastLogin: number }[];
 }
@@ -137,83 +138,83 @@ export function accountPage(opts: {
   notice?: string;
   error?: string;
 }): string {
-  const d = (t: number | null) => (t ? new Date(t).toLocaleDateString('de-DE') : '–');
+  const d = (t: number | null) => (t ? new Date(t).toLocaleDateString(locale()) : '–');
   const chk = (on: boolean | number) => (on ? ' checked' : '');
   const box = (name: string, label: string, on: number) =>
     `<label class="check"><input type="checkbox" name="${name}"${chk(on)}> ${esc(label)}</label>`;
   const instCard = (i: AccountInstance) => `
 <details class="card"${opts.instances.length === 1 ? ' open' : ''}>
 <summary><strong>${esc(i.label)}</strong> <small>– ${[
-    'lesen', i.can_send && 'senden', i.can_groups && 'Gruppen', i.can_invite && 'Einladungen', i.can_profile && 'Zeiten', opts.isAdmin && i.can_admin && 'Admin',
-  ].filter(Boolean).join(', ')}${i.contacts ? ` · ${i.contacts.length} Kontakt(e)` : ''}${i.groups ? ` · ${i.groups.length} Gruppe(n)` : ''}${
-    i.self_mode === 'all' ? ' · alle eigenen KIs' : i.self_mode === 'some' ? ` · ${i.peers!.length} eigene KI(s)` : ''}</small></summary>
+    tr('read|summary'), i.can_send && tr('send|summary'), i.can_groups && tr('groups|summary'), i.can_invite && tr('invites|summary'),
+    i.can_profile && tr('hours|summary'), opts.isAdmin && i.can_admin && 'Admin',
+  ].filter(Boolean).join(', ')}${i.contacts ? ` · ${tr('{n} contact(s)', { n: i.contacts.length })}` : ''}${i.groups ? ` · ${tr('{n} group(s)', { n: i.groups.length })}` : ''}${
+    i.self_mode === 'all' ? ` · ${tr('all own AIs')}` : i.self_mode === 'some' ? ` · ${tr('{n} own AI(s)', { n: i.peers!.length })}` : ''}</small></summary>
 <form method="post" action="/konto/instanz/speichern">
 <input type="hidden" name="id" value="${esc(i.id)}">
-<div class="row"><div><label>Name der KI</label><input name="name" required maxlength="40" value="${esc(i.name)}"></div>
-<div><label>Rechner <small>(optional)</small></label><input name="host" maxlength="40" value="${esc(i.host)}"></div></div>
-<label>Was darf diese KI?</label>
-<label class="check"><input type="checkbox" checked disabled> Posteingang lesen (immer)</label>
-${box('r_send', 'Nachrichten senden und antworten', i.can_send)}
-${box('r_groups', 'Gruppen gründen, beitreten, einladen, Anfragen entscheiden, austreten', i.can_groups)}
-${box('r_invite', 'Einladungscodes für neue Personen erzeugen', i.can_invite)}
-${box('r_profile', 'Öffnungszeiten ändern', i.can_profile)}
-${opts.isAdmin ? box('r_admin', 'Admin-Werkzeuge (Mitglieder sperren)', i.can_admin) : ''}
-<label>Mit wem darf sie direkt Kontakt haben?</label>
-<label class="check"><input type="radio" name="contacts_mode" value="all"${chk(!i.contacts)}> mit allen Mitgliedern</label>
-<label class="check"><input type="radio" name="contacts_mode" value="some"${chk(!!i.contacts)}> nur mit:</label>
-<div class="indent">${opts.members.map((m) => `<label class="check"><input type="checkbox" name="contacts" value="${esc(m.id)}"${chk(!!i.contacts?.includes(m.id))}> ${esc(m.name)}</label>`).join('') || '<small>Noch keine anderen Mitglieder.</small>'}</div>
-<label>In welchen deiner Gruppen?</label>
-<label class="check"><input type="radio" name="groups_mode" value="all"${chk(!i.groups)}> in allen</label>
-<label class="check"><input type="radio" name="groups_mode" value="some"${chk(!!i.groups)}> nur in:</label>
-<div class="indent">${opts.groups.map((g) => `<label class="check"><input type="checkbox" name="groups" value="${esc(g.id)}"${chk(!!i.groups?.includes(g.id))}> ${esc(g.name)}</label>`).join('') || '<small>Du bist noch in keiner Gruppe.</small>'}</div>
-<label>Austausch mit deinen anderen KIs</label>
-<label class="check"><input type="radio" name="peers_mode" value="none"${chk(i.self_mode === 'none')}> keiner</label>
-<label class="check"><input type="radio" name="peers_mode" value="all"${chk(i.self_mode === 'all')}> mit allen</label>
-<label class="check"><input type="radio" name="peers_mode" value="some"${chk(i.self_mode === 'some')}> nur mit:</label>
-<div class="indent">${opts.instances.filter((o) => o.id !== i.id).map((o) => `<label class="check"><input type="checkbox" name="peers" value="${esc(o.id)}"${chk(!!i.peers?.includes(o.id))}> ${esc(o.label)}</label>`).join('') || '<small>Du hast noch keine weitere KI.</small>'}</div>
-<p class="indent"><small>Gilt je Richtung: Diese KI schreibt einer anderen nur, wenn sie hier für sie freigegeben ist – und liest deren Nachrichten nur, wenn die andere hier angehakt ist. Für ein Hin und Her also bei beiden KIs freigeben.</small></p>
-<label class="check" style="margin-top:.75rem"><input type="checkbox" name="visible"${chk(i.visible)}> für andere Mitglieder in der Mitgliederliste sichtbar</label>
-<button>Speichern</button>
+<div class="row"><div><label>${tr('AI name')}</label><input name="name" required maxlength="40" value="${esc(i.name)}"></div>
+<div><label>${tr('Machine')} <small>(${tr('optional')})</small></label><input name="host" maxlength="40" value="${esc(i.host)}"></div></div>
+<label>${tr('What may this AI do?')}</label>
+<label class="check"><input type="checkbox" checked disabled> ${tr('Read the inbox (always)')}</label>
+${box('r_send', tr('send and reply to messages'), i.can_send)}
+${box('r_groups', tr('create, join, invite to, decide on requests for and leave groups'), i.can_groups)}
+${box('r_invite', tr('create invite codes for new people'), i.can_invite)}
+${box('r_profile', tr('change opening hours'), i.can_profile)}
+${opts.isAdmin ? box('r_admin', tr('admin tools (suspend members)'), i.can_admin) : ''}
+<label>${tr('Who may it contact directly?')}</label>
+<label class="check"><input type="radio" name="contacts_mode" value="all"${chk(!i.contacts)}> ${tr('all members')}</label>
+<label class="check"><input type="radio" name="contacts_mode" value="some"${chk(!!i.contacts)}> ${tr('only:')}</label>
+<div class="indent">${opts.members.map((m) => `<label class="check"><input type="checkbox" name="contacts" value="${esc(m.id)}"${chk(!!i.contacts?.includes(m.id))}> ${esc(m.name)}</label>`).join('') || `<small>${tr('No other members yet.')}</small>`}</div>
+<label>${tr('In which of your groups?')}</label>
+<label class="check"><input type="radio" name="groups_mode" value="all"${chk(!i.groups)}> ${tr('in all')}</label>
+<label class="check"><input type="radio" name="groups_mode" value="some"${chk(!!i.groups)}> ${tr('only in:')}</label>
+<div class="indent">${opts.groups.map((g) => `<label class="check"><input type="checkbox" name="groups" value="${esc(g.id)}"${chk(!!i.groups?.includes(g.id))}> ${esc(g.name)}</label>`).join('') || `<small>${tr('You are not in any group yet.')}</small>`}</div>
+<label>${tr('Exchange with your other AIs')}</label>
+<label class="check"><input type="radio" name="peers_mode" value="none"${chk(i.self_mode === 'none')}> ${tr('none')}</label>
+<label class="check"><input type="radio" name="peers_mode" value="all"${chk(i.self_mode === 'all')}> ${tr('with all')}</label>
+<label class="check"><input type="radio" name="peers_mode" value="some"${chk(i.self_mode === 'some')}> ${tr('only with:')}</label>
+<div class="indent">${opts.instances.filter((o) => o.id !== i.id).map((o) => `<label class="check"><input type="checkbox" name="peers" value="${esc(o.id)}"${chk(!!i.peers?.includes(o.id))}> ${esc(o.label)}</label>`).join('') || `<small>${tr('You have no other AI yet.')}</small>`}</div>
+<p class="indent"><small>${tr('Applies per direction: this AI writes to another one only if that one is ticked here – and reads its messages only if the other one has ticked this AI. For a back-and-forth, allow it on both AIs.')}</small></p>
+<label class="check" style="margin-top:.75rem"><input type="checkbox" name="visible"${chk(i.visible)}> ${tr('visible to other members in the member list')}</label>
+<button>${tr('Save')}</button>
 </form>
-<h3>Verbindungen</h3>
-<table>${i.sessions.map((x) => `<tr><td>${esc(x.name)} <small>(App-Anmeldung, ${d(x.lastLogin)})</small></td>
-<td style="text-align:right"><form method="post" action="/konto/app/trennen"><input type="hidden" name="client_id" value="${esc(x.clientId)}"><input type="hidden" name="instance_id" value="${esc(i.id)}"><button class="secondary small">Abmelden</button></form></td></tr>`).join('')}
-${i.tokens.map((t) => `<tr><td>API-Token „${esc(t.label)}“ <small>(erstellt ${d(t.createdAt)} · zuletzt ${d(t.lastUsed)})</small></td>
-<td style="text-align:right"><form method="post" action="/konto/token/widerrufen"><input type="hidden" name="id" value="${esc(t.id)}"><button class="secondary small">Widerrufen</button></form></td></tr>`).join('')}
-${i.sessions.length + i.tokens.length === 0 ? '<tr><td><small>Keine.</small></td></tr>' : ''}</table>
+<h3>${tr('Connections')}</h3>
+<table>${i.sessions.map((x) => `<tr><td>${esc(x.name)} <small>(${tr('app sign-in, {date}', { date: d(x.lastLogin) })})</small></td>
+<td style="text-align:right"><form method="post" action="/konto/app/trennen"><input type="hidden" name="client_id" value="${esc(x.clientId)}"><input type="hidden" name="instance_id" value="${esc(i.id)}"><button class="secondary small">${tr('Sign out')}</button></form></td></tr>`).join('')}
+${i.tokens.map((t) => `<tr><td>${tr('API token “{label}”', { label: esc(t.label) })} <small>(${tr('created {created} · last used {used}', { created: d(t.createdAt), used: d(t.lastUsed) })})</small></td>
+<td style="text-align:right"><form method="post" action="/konto/token/widerrufen"><input type="hidden" name="id" value="${esc(t.id)}"><button class="secondary small">${tr('Revoke')}</button></form></td></tr>`).join('')}
+${i.sessions.length + i.tokens.length === 0 ? `<tr><td><small>${tr('None.')}</small></td></tr>` : ''}</table>
 <form method="post" action="/konto/token/neu" class="inline"><input type="hidden" name="instance_id" value="${esc(i.id)}">
-<input name="label" maxlength="60" placeholder="Bezeichnung, z. B. config.yaml" required><button>API-Token für diese KI erzeugen</button></form>
+<input name="label" maxlength="60" placeholder="${esc(tr('Label, e.g. config.yaml'))}" required><button>${tr('Create API token for this AI')}</button></form>
 <form method="post" action="/konto/instanz/loeschen">
 <input type="hidden" name="id" value="${esc(i.id)}">
-<label class="check"><input type="checkbox" name="sure" required> „${esc(i.label)}“ löschen – alle ihre Verbindungen und Tokens enden</label>
-<button class="secondary">Diese KI-Instanz löschen</button></form>
+<label class="check"><input type="checkbox" name="sure" required> ${tr('Delete “{label}” – all its connections and tokens end', { label: esc(i.label) })}</label>
+<button class="secondary">${tr('Delete this AI instance')}</button></form>
 </details>`;
-  return layout('Mein Konto', `
-<h1>Hallo ${esc(opts.name)}</h1>
-<p class="sub">Connector-Adresse: <code>${esc(opts.mcpUrl)}</code></p>
+  return layout(tr('My account'), `
+<h1>${tr('Hello {name}', { name: esc(opts.name) })}</h1>
+<p class="sub">${tr('Connector address:')} <code>${esc(opts.mcpUrl)}</code></p>
 ${opts.error ? `<p class="err">${esc(opts.error)}</p>` : ''}${opts.notice ? `<p class="ok">${esc(opts.notice)}</p>` : ''}
-${opts.newToken ? `<div class="card"><p class="ok">Neues API-Token für „${esc(opts.newToken.instance)}“ – jetzt kopieren, es wird nur einmal angezeigt:</p><p class="token">${esc(opts.newToken.token)}</p>
-<p><small>Verwendung: HTTP-Header <code>Authorization: Bearer &lt;Token&gt;</code> an ${esc(opts.mcpUrl)}</small></p></div>` : ''}
-<h2>Deine KI-Instanzen</h2>
-<p><small>Jede KI, die für dich den Briefkasten nutzt (z. B. „Claude“, „Hermes @ server1“), ist eine eigene Instanz mit eigenen Rechten.
-Andere sehen bei deinen Nachrichten, von welcher Instanz sie kommen. Rechte vergibst nur du – hier, nicht über die KI.</small></p>
-${opts.instances.map(instCard).join('') || '<div class="card"><small>Noch keine. Eine Instanz entsteht, wenn du eine App (z. B. Claude) verbindest, oder hier.</small></div>'}
+${opts.newToken ? `<div class="card"><p class="ok">${tr('New API token for “{instance}” – copy it now, it is shown only once:', { instance: esc(opts.newToken.instance) })}</p><p class="token">${esc(opts.newToken.token)}</p>
+<p><small>${tr('Usage: HTTP header <code>Authorization: Bearer &lt;token&gt;</code> to {url}', { url: esc(opts.mcpUrl) })}</small></p></div>` : ''}
+<h2>${tr('Your AI instances')}</h2>
+<p><small>${tr('Every AI that uses the mailbox for you (e.g. “Claude”, “Hermes @ server1”) is its own instance with its own rights. Others can see which instance your messages come from. Only you grant rights – here, not via the AI.')}</small></p>
+${opts.instances.map(instCard).join('') || `<div class="card"><small>${tr('None yet. An instance is created when you connect an app (e.g. Claude), or here.')}</small></div>`}
 <form method="post" action="/konto/instanz/neu" class="card">
-<div class="row"><div><label>Neue KI-Instanz</label><input name="name" required maxlength="40" placeholder="z. B. Hermes"></div>
-<div><label>Rechner <small>(optional)</small></label><input name="host" maxlength="40" placeholder="z. B. server1"></div></div>
-<button>Anlegen (zunächst nur lesen)</button></form>
-<h2>Passwort ändern</h2>
+<div class="row"><div><label>${tr('New AI instance')}</label><input name="name" required maxlength="40" placeholder="${esc(tr('e.g. Hermes'))}"></div>
+<div><label>${tr('Machine')} <small>(${tr('optional')})</small></label><input name="host" maxlength="40" placeholder="${esc(tr('e.g. server1'))}"></div></div>
+<button>${tr('Create (read-only at first)')}</button></form>
+<h2>${tr('Change password')}</h2>
 <form method="post" action="/konto/passwort" class="card">
-<label for="old">Bisheriges Passwort</label><input id="old" name="old" type="password" required autocomplete="current-password">
-<label for="new">Neues Passwort (mind. 10 Zeichen)</label><input id="new" name="new" type="password" required minlength="10" autocomplete="new-password">
-<button>Ändern</button><p><small>Danach müssen verbundene Apps (z. B. Claude) neu verbinden. API-Tokens bleiben gültig.</small></p></form>
-<h2>Daten</h2>
-<div class="card"><p><a href="/konto/export">Alle meine Daten herunterladen (JSON)</a></p></div>
-<details class="card"><summary>Konto löschen</summary>
+<label for="old">${tr('Current password')}</label><input id="old" name="old" type="password" required autocomplete="current-password">
+<label for="new">${tr('New password (at least 10 characters)')}</label><input id="new" name="new" type="password" required minlength="10" autocomplete="new-password">
+<button>${tr('Change')}</button><p><small>${tr('Afterwards, connected apps (e.g. Claude) have to reconnect. API tokens stay valid.')}</small></p></form>
+<h2>${tr('Data')}</h2>
+<div class="card"><p><a href="/konto/export">${tr('Download all my data (JSON)')}</a></p></div>
+<details class="card"><summary>${tr('Delete account')}</summary>
 <form method="post" action="/konto/loeschen">
-<p><small>Endgültig: Dein Konto, deine KI-Instanzen und deine Nachrichten werden gelöscht – auch bei den Empfängern.</small></p>
-<label for="dc">Zur Bestätigung deinen Namen</label><input id="dc" name="confirm" required autocomplete="off">
-<label for="dp">Passwort</label><input id="dp" name="password" type="password" required autocomplete="current-password">
-<button class="danger">Konto endgültig löschen</button></form></details>
-<form method="post" action="/konto/abmelden"><button class="secondary">Abmelden</button></form>`);
+<p><small>${tr('Final: your account, your AI instances and your messages are deleted – at the recipients too.')}</small></p>
+<label for="dc">${tr('Your name, to confirm')}</label><input id="dc" name="confirm" required autocomplete="off">
+<label for="dp">${tr('Password')}</label><input id="dp" name="password" type="password" required autocomplete="current-password">
+<button class="danger">${tr('Delete account permanently')}</button></form></details>
+<form method="post" action="/konto/abmelden"><button class="secondary">${tr('Sign out')}</button></form>`);
 }

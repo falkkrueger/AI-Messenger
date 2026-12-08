@@ -1,6 +1,6 @@
-// Eigener kleiner OAuth-2.1-Autorisierungsserver nach MCP-Authorization-Spezifikation.
-// Endpunkte/Validierung liefert das MCP-SDK (mcpAuthRouter), hier liegen Speicherung,
-// Anmeldeseite und Token-Ausgabe. Tokens werden nur als SHA-256-Hash gespeichert.
+// Small OAuth 2.1 authorization server following the MCP authorization spec.
+// Endpoints/validation come from the MCP SDK (mcpAuthRouter); storage, sign-in page and
+// token issuing live here. Tokens are stored only as SHA-256 hashes.
 
 import type { Response } from 'express';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
@@ -12,13 +12,15 @@ import type { DB } from './db.js';
 import { randomToken, sha256 } from './crypto.js';
 import type { Config } from './config.js';
 import { loginPage } from './pages.js';
+import { BkError } from './core.js';
+import { tr } from './i18n.js';
 
 export const SCOPES = ['briefkasten', 'offline_access'];
 
-/** Vorschlag für den Instanznamen aus dem Namen der App (z. B. „Claude“). */
+/** Suggested instance name derived from the app's name (e.g. “Claude”). */
 export function suggestInstanceName(clientName?: string): string {
   const n = (clientName ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40);
-  return /^[\p{L}\p{N}]/u.test(n) ? n.replace(/[ ._-]+$/, '') : 'KI';
+  return /^[\p{L}\p{N}]/u.test(n) ? n.replace(/[ ._-]+$/, '') : 'AI';
 }
 
 export class ClientsStore implements OAuthRegisteredClientsStore {
@@ -29,12 +31,12 @@ export class ClientsStore implements OAuthRegisteredClientsStore {
   }
   registerClient(client: Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'> & Partial<OAuthClientInformationFull>): OAuthClientInformationFull {
     const count = (this.db.prepare('SELECT COUNT(*) AS n FROM oauth_clients').get() as { n: number }).n;
-    if (count > 5000) throw new InvalidRequestError('Zu viele registrierte Clients.');
+    if (count > 5000) throw new InvalidRequestError('Too many registered clients.');
     for (const uri of client.redirect_uris ?? []) {
       const u = new URL(uri);
       const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
       if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) {
-        throw new InvalidRequestError('redirect_uri muss https oder ein lokaler http-Loopback sein.');
+        throw new InvalidRequestError('redirect_uri must be https or a local http loopback.');
       }
     }
     const full = { ...client } as OAuthClientInformationFull;
@@ -59,24 +61,24 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
     this.mcpUrl = new URL('/mcp', cfg.publicUrl).href;
   }
 
-  /** Zeigt die Anmeldeseite. Die eigentliche Freigabe passiert in completeAuthorization(). */
+  /** Shows the sign-in page. The actual grant happens in completeAuthorization(). */
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
     if (params.resource && !this.resourceOk(params.resource.href)) {
-      throw new InvalidRequestError('Unbekannte resource.');
+      throw new InvalidRequestError('Unknown resource.');
     }
     const id = randomToken('', 24);
     const stored: StoredParams = { ...params, resource: params.resource?.href };
     this.db.prepare('INSERT INTO auth_requests (id, client_id, params_json, expires_at) VALUES (?, ?, ?, ?)')
       .run(id, client.client_id, JSON.stringify(stored), Date.now() + 10 * 60_000);
-    res.status(200).type('html').send(loginPage({ requestId: id, clientName: client.client_name ?? 'Unbekannte Anwendung', redirectHost: new URL(params.redirectUri).host, instanceName: suggestInstanceName(client.client_name) }));
+    res.status(200).type('html').send(loginPage({ requestId: id, clientName: client.client_name ?? tr('Unknown application'), redirectHost: new URL(params.redirectUri).host, instanceName: suggestInstanceName(client.client_name) }));
   }
 
-  /** Nach erfolgreicher Anmeldung: Code erzeugen, Redirect-URL zurückgeben. */
+  /** After a successful sign-in: create a code, return the redirect URL. */
   completeAuthorization(requestId: string, memberId: string, instanceId: string): string {
     const row = this.db.prepare('SELECT * FROM auth_requests WHERE id = ?').get(requestId) as
       | { client_id: string; params_json: string; expires_at: number }
       | undefined;
-    if (!row || row.expires_at < Date.now()) throw new InvalidRequestError('Die Anmeldung ist abgelaufen. Bitte in der App neu verbinden.');
+    if (!row || row.expires_at < Date.now()) throw new InvalidRequestError(tr('The sign-in has expired. Please reconnect in the app.'));
     this.db.prepare('DELETE FROM auth_requests WHERE id = ?').run(requestId);
     const p = JSON.parse(row.params_json) as StoredParams;
     const code = randomToken('', 32);
@@ -92,8 +94,8 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
   }
 
   /**
-   * Issuer für den iss-Parameter (RFC 9207). Muss Zeichen für Zeichen dem "issuer" der Metadaten entsprechen,
-   * die mcpAuthRouter aus issuerUrl.href erzeugt (mit Schrägstrich am Ende) – sonst bricht Claude die Verbindung ab.
+   * Issuer for the iss parameter (RFC 9207). Must match the metadata's "issuer" character by character,
+   * which mcpAuthRouter derives from issuerUrl.href (with trailing slash) – otherwise Claude aborts the connection.
    */
   private issuer(): string {
     return this.cfg.publicUrl.href;
@@ -119,7 +121,7 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
     if (!row) return null;
     const client = this.clientsStore.getClient(row.client_id);
     const p = JSON.parse(row.params_json) as StoredParams;
-    return { clientName: client?.client_name ?? 'Unbekannte Anwendung', redirectHost: new URL(p.redirectUri).host, instanceName: suggestInstanceName(client?.client_name) };
+    return { clientName: client?.client_name ?? tr('Unknown application'), redirectHost: new URL(p.redirectUri).host, instanceName: suggestInstanceName(client?.client_name) };
   }
 
   private resourceOk(resource: string): boolean {
@@ -131,7 +133,7 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
     const row = this.db.prepare('SELECT * FROM auth_codes WHERE code_hash = ?').get(sha256(code)) as
       | { client_id: string; member_id: string; instance_id: string | null; challenge: string; redirect_uri: string; resource: string | null; scopes: string; expires_at: number }
       | undefined;
-    if (!row || row.client_id !== client.client_id || row.expires_at < Date.now()) throw new InvalidGrantError('Ungültiger oder abgelaufener Code.');
+    if (!row || row.client_id !== client.client_id || row.expires_at < Date.now()) throw new InvalidGrantError('Invalid or expired code.');
     return row;
   }
 
@@ -162,12 +164,12 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
     client: OAuthClientInformationFull, code: string, _verifier?: string, redirectUri?: string, resource?: URL,
   ): Promise<OAuthTokens> {
     const row = this.codeRow(client, code);
-    // Code ist einmalig
+    // codes are single-use
     this.db.prepare('DELETE FROM auth_codes WHERE code_hash = ?').run(sha256(code));
-    if (redirectUri !== undefined && redirectUri !== row.redirect_uri) throw new InvalidGrantError('redirect_uri passt nicht.');
-    if (resource && row.resource && resource.href !== row.resource) throw new InvalidGrantError('resource passt nicht.');
-    if (!this.memberActive(row.member_id)) throw new InvalidGrantError('Konto gesperrt oder gelöscht.');
-    if (!row.instance_id) throw new InvalidGrantError('Code ohne KI-Instanz.');
+    if (redirectUri !== undefined && redirectUri !== row.redirect_uri) throw new InvalidGrantError('redirect_uri does not match.');
+    if (resource && row.resource && resource.href !== row.resource) throw new InvalidGrantError('resource does not match.');
+    if (!this.memberActive(row.member_id)) throw new InvalidGrantError('Account suspended or deleted.');
+    if (!row.instance_id) throw new InvalidGrantError('Code without AI instance.');
     return this.issueTokens(row.member_id, row.instance_id, client.client_id, row.scopes.split(' ').filter(Boolean), row.resource ?? this.mcpUrl);
   }
 
@@ -176,36 +178,36 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
     const row = this.db.prepare("SELECT * FROM tokens WHERE token_hash = ? AND kind = 'refresh'").get(h) as
       | { member_id: string; instance_id: string | null; client_id: string; scopes: string; resource: string | null; expires_at: number }
       | undefined;
-    if (!row || !row.instance_id || row.client_id !== client.client_id || row.expires_at < Date.now()) throw new InvalidGrantError('Ungültiges Refresh-Token.');
-    if (!this.memberActive(row.member_id)) throw new InvalidGrantError('Konto gesperrt oder gelöscht.');
-    if (resource && row.resource && resource.href !== row.resource) throw new InvalidGrantError('resource passt nicht.');
+    if (!row || !row.instance_id || row.client_id !== client.client_id || row.expires_at < Date.now()) throw new InvalidGrantError('Invalid refresh token.');
+    if (!this.memberActive(row.member_id)) throw new InvalidGrantError('Account suspended or deleted.');
+    if (resource && row.resource && resource.href !== row.resource) throw new InvalidGrantError('resource does not match.');
     const granted = row.scopes.split(' ').filter(Boolean);
     const req = scopes?.length ? scopes : granted;
-    if (!req.every((s) => granted.includes(s))) throw new InvalidGrantError('Scope nicht erlaubt.');
-    // Rotation: altes Refresh-Token wird ungültig
+    if (!req.every((s) => granted.includes(s))) throw new InvalidGrantError('Scope not allowed.');
+    // rotation: the old refresh token becomes invalid
     this.db.prepare('DELETE FROM tokens WHERE token_hash = ?').run(h);
     return this.issueTokens(row.member_id, row.instance_id, client.client_id, req, row.resource ?? this.mcpUrl);
   }
 
-  /** Akzeptiert OAuth-Access-Tokens (bka_…) und persönliche API-Tokens (bk_…). */
+  /** Accepts OAuth access tokens (bka_…) and personal API tokens (bk_…). */
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const row = this.db.prepare(
       `SELECT t.*, m.status FROM tokens t JOIN members m ON m.id = t.member_id WHERE t.token_hash = ? AND t.kind IN ('access','api')`,
     ).get(sha256(token)) as
       | { kind: string; member_id: string; instance_id: string | null; client_id: string | null; scopes: string; expires_at: number | null; status: string; last_used: number | null }
       | undefined;
-    // Jedes Token gehört zu genau einer KI-Instanz (gelöschte Instanz → Token per CASCADE weg)
+    // every token belongs to exactly one AI instance (deleted instance → token gone via CASCADE)
     if (!row || row.status !== 'active' || !row.instance_id) throw new InvalidTokenError('Invalid token');
     if (row.expires_at !== null && row.expires_at < Date.now()) throw new InvalidTokenError('Token expired');
     if (row.kind === 'api' && (row.last_used ?? 0) < Date.now() - 3600_000) {
-      // nur grob (stündlich) festhalten, wann ein API-Token zuletzt benutzt wurde
+      // record only roughly (hourly) when an API token was last used
       this.db.prepare('UPDATE tokens SET last_used = ? WHERE token_hash = ?').run(Date.now(), sha256(token));
     }
     return {
       token,
       clientId: row.client_id ?? 'api-token',
       scopes: row.kind === 'api' ? ['briefkasten'] : row.scopes.split(' ').filter(Boolean),
-      // API-Tokens laufen nicht ab; das SDK verlangt trotzdem ein Ablaufdatum.
+      // API tokens do not expire; the SDK still requires an expiry date.
       expiresAt: row.expires_at ? Math.floor(row.expires_at / 1000) : Math.floor(Date.now() / 1000) + 86_400,
       resource: new URL(this.mcpUrl),
       extra: { memberId: row.member_id, instanceId: row.instance_id, kind: row.kind },
@@ -217,14 +219,14 @@ export class BriefkastenOAuthProvider implements OAuthServerProvider {
   }
 }
 
-// ---------- Persönliche API-Tokens ----------
+// ---------- Personal API tokens ----------
 
 export function createApiToken(db: DB, memberId: string, instanceId: string, label: string): string {
   const inst = db.prepare('SELECT 1 FROM instances WHERE id = ? AND member_id = ?').get(instanceId, memberId);
-  if (!inst) throw new Error('KI-Instanz nicht gefunden.');
-  const l = label.trim().slice(0, 60) || 'API-Token';
+  if (!inst) throw new BkError(tr('AI instance not found.'), 'not_found');
+  const l = label.trim().slice(0, 60) || 'API token';
   const n = (db.prepare("SELECT COUNT(*) AS n FROM tokens WHERE member_id = ? AND kind = 'api'").get(memberId) as { n: number }).n;
-  if (n >= 10) throw new Error('Höchstens 10 API-Tokens pro Person.');
+  if (n >= 10) throw new BkError(tr('At most 10 API tokens per person.'), 'conflict');
   const token = randomToken('bk_');
   db.prepare("INSERT INTO tokens (token_hash, kind, member_id, instance_id, label, created_at) VALUES (?, 'api', ?, ?, ?, ?)").run(sha256(token), memberId, instanceId, l, Date.now());
   return token;
@@ -247,7 +249,7 @@ export function listOAuthSessions(db: DB, memberId: string) {
     "SELECT t.client_id, t.instance_id, MAX(t.created_at) AS last FROM tokens t WHERE t.member_id = ? AND t.kind = 'refresh' GROUP BY t.client_id, t.instance_id",
   ).all(memberId) as { client_id: string; instance_id: string; last: number }[]).map((r) => {
     const c = db.prepare('SELECT info_json FROM oauth_clients WHERE client_id = ?').get(r.client_id) as { info_json: string } | undefined;
-    return { clientId: r.client_id, instanceId: r.instance_id, name: c ? (JSON.parse(c.info_json).client_name ?? 'Unbekannt') : 'Unbekannt', lastLogin: r.last };
+    return { clientId: r.client_id, instanceId: r.instance_id, name: c ? (JSON.parse(c.info_json).client_name ?? tr('Unknown')) : tr('Unknown'), lastLogin: r.last };
   });
 }
 

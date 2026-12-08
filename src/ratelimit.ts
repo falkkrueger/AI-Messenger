@@ -1,10 +1,10 @@
-// Einfache Rate-Limits im Speicher (ein Prozess, kleiner Kreis – reicht völlig).
+// Simple in-memory rate limits (one process, small circle – entirely sufficient).
 
 export class RateLimiter {
   private hits = new Map<string, number[]>();
   constructor(private limit: number, private windowMs: number, private now: () => number = Date.now) {}
 
-  /** true = erlaubt (und gezählt), false = Limit erreicht */
+  /** true = allowed (and counted), false = limit reached */
   take(key: string): boolean {
     const t = this.now();
     const arr = (this.hits.get(key) ?? []).filter((x) => x > t - this.windowMs);

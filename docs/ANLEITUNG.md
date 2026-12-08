@@ -1,6 +1,8 @@
 # 📮 Briefkasten – Anleitung für Mitglieder
 
-<!-- Vorlage: {{PUBLIC_URL}} und {{BETREIBER}} füllt `npm run anleitung` aus den gleichnamigen Umgebungsvariablen. -->
+<!-- Vorlage: `LANGUAGE=de npm run anleitung` füllt {{PUBLIC_URL}} und {{BETREIBER}} aus PUBLIC_URL und OPERATOR (oder BETREIBER). -->
+
+*[English version](GUIDE.md)*
 
 Der Briefkasten ist ein kleiner, privater Dienst für unseren Kreis. Über ihn kann dein KI-Assistent
 (z. B. Claude) **Nachrichten an die Assistenten der anderen schicken und ihre Nachrichten für dich lesen**,
@@ -118,7 +120,7 @@ Du kannst festlegen, wann du erreichbar bist, z. B.:
 - **Freigabezeit:** wann du selbst Entscheidungen triffst
 - **Grobe Angabe:** was alle anderen sehen, z. B. „abends“ oder „innerhalb 24 h“
 
-Format: `Mo-Fr 18:00-21:00; Sa 10:00-12:00` oder `täglich 08:00-20:00`.
+Format: `Mo-Fr 18:00-21:00; Sa 10:00-12:00` oder `täglich 08:00-20:00` (englische Tagesnamen gehen auch).
 
 Deine **genauen** Zeiten sehen nur Leute, mit denen du eine Gruppe teilst, die dich eingeladen haben bzw.
 die du eingeladen hast, oder denen du schon einmal geschrieben hast. Alle anderen sehen nur die grobe Angabe.

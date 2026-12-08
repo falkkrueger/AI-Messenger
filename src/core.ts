@@ -1,11 +1,12 @@
-// Fachlogik des Briefkastens. Jede Funktion bekommt die ID des handelnden Mitglieds
-// und wirkt ausschließlich in dessen Namen. Es gibt keine Funktion, mit der ein Mitglied
-// im Namen eines anderen handelt.
+// Business logic of the mailbox. Every function receives the acting member (and optionally one of
+// their AI instances) and acts exclusively on their behalf. There is no function through which a member
+// acts on behalf of another member.
 
 import type { DB } from './db.js';
 import { tx } from './db.js';
 import { hashPassword, inviteCode, normalizeInviteCode, randomId, sha256, verifyPassword } from './crypto.js';
 import { HoursFormatError, formatLocal, isOpenAt, isValidTimezone, nextOpening, parseWindows } from './hours.js';
+import { tr } from './i18n.js';
 
 export class BkError extends Error {
   constructor(message: string, public code: 'not_found' | 'forbidden' | 'invalid' | 'conflict' = 'invalid') {
@@ -44,15 +45,15 @@ export interface Message {
   reply_to: string | null;
   body: string;
   created_at: number;
-  sender_label: string | null; // Instanz des Absenders, z. B. „Hermes @ server1“
+  sender_label: string | null; // sender's instance, e.g. “Hermes @ server1”
   sender_instance_id: string | null;
-  recipient_instance_id: string | null; // gesetzt = interne Nachricht zwischen eigenen KIs
+  recipient_instance_id: string | null; // set = internal message between one's own AIs
 }
 
 export interface MessageView {
   id: string;
   from: string;
-  to: string; // "dich", Name des Empfängers oder "Gruppe: X"
+  to: string; // "you", the recipient's name or "Group: X"
   groupName: string | null;
   threadId: string;
   replyTo: string | null;
@@ -67,7 +68,7 @@ export interface CoreOptions {
   now?: () => number;
 }
 
-/** Wer handelt: nur die Person (CLI, Tests) oder eine bestimmte KI-Instanz der Person (MCP). */
+/** Who acts: the person alone (CLI, tests) or one specific AI instance of that person (MCP). */
 export type ActorRef = string | { memberId: string; instanceId: string };
 
 export interface Instance {
@@ -83,36 +84,38 @@ export interface Instance {
   can_admin: number;
   contacts_all: number;
   groups_all: number;
-  self_mode: 'none' | 'all' | 'some'; // Austausch mit eigenen anderen KIs
+  self_mode: 'none' | 'all' | 'some'; // exchange with one's own other AIs
   created_at: number;
 }
 
 export type Right = 'send' | 'groups' | 'invite' | 'profile' | 'admin';
 export const RIGHTS: Record<Right, string> = {
-  send: 'Nachrichten senden und antworten',
-  groups: 'Gruppen gründen, beitreten, einladen, Anfragen entscheiden, austreten',
-  invite: 'Einladungscodes für neue Personen erzeugen',
-  profile: 'Öffnungszeiten ändern',
-  admin: 'Admin-Werkzeuge (Mitglieder sperren)',
+  send: 'send and reply to messages',
+  groups: 'create, join, invite to, decide on requests for and leave groups',
+  invite: 'create invite codes for new people',
+  profile: 'change opening hours',
+  admin: 'admin tools (suspend members)',
 };
+/** Localised description of a right. */
+export const rightLabel = (r: Right) => tr(RIGHTS[r]);
 
-/** „Hermes @ server1“ bzw. „Claude“ */
+/** “Hermes @ server1” or “Claude” */
 export function instanceLabel(name: string, host: string): string {
   return host ? `${name} @ ${host}` : name;
 }
 
 interface Ctx {
-  id: string; // Mitglieds-ID
+  id: string; // member ID
   m: Member;
   inst: Instance | null;
-  reader: string; // Schlüssel für den Gelesen-Status: Instanz-ID oder '' (ohne Instanz)
+  reader: string; // key for the read status: instance ID or '' (no instance)
 }
 
 const INSTANCE_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,38}[\p{L}\p{N}]$|^[\p{L}\p{N}]$/u;
 
-export function validateInstanceName(name: string, label = 'Name der KI'): string {
+export function validateInstanceName(name: string, label = tr('AI name')): string {
   const n = name.trim().replace(/\s+/g, ' ');
-  if (!INSTANCE_RE.test(n)) throw new BkError(`${label}: 1–40 Zeichen, Buchstaben, Ziffern, Leerzeichen, Punkt, Binde- oder Unterstrich.`);
+  if (!INSTANCE_RE.test(n)) throw new BkError(tr('{label}: 1–40 characters: letters, digits, spaces, dot, hyphen or underscore.', { label }));
   return n;
 }
 
@@ -121,13 +124,13 @@ const GROUP_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._\-–&,()!?']{0,58}[\p{L}\p{N})!?.]
 
 export function validateName(name: string): string {
   const n = name.trim().replace(/\s+/g, ' ');
-  if (!NAME_RE.test(n)) throw new BkError('Name: 2–40 Zeichen, Buchstaben, Ziffern, Leerzeichen, Punkt, Binde- oder Unterstrich.');
+  if (!NAME_RE.test(n)) throw new BkError(tr('Name: 2–40 characters: letters, digits, spaces, dot, hyphen or underscore.'));
   return n;
 }
 
 export function validatePassword(pw: string): void {
-  if (pw.length < 10) throw new BkError('Das Passwort muss mindestens 10 Zeichen lang sein.');
-  if (pw.length > 200) throw new BkError('Das Passwort ist zu lang (max. 200 Zeichen).');
+  if (pw.length < 10) throw new BkError(tr('The password must be at least 10 characters long.'));
+  if (pw.length > 200) throw new BkError(tr('The password is too long (max. 200 characters).'));
 }
 
 export class Core {
@@ -136,7 +139,7 @@ export class Core {
     this.now = opts.now ?? Date.now;
   }
 
-  // ---------- Hilfen ----------
+  // ---------- Helpers ----------
 
   private one<T>(sql: string, ...params: unknown[]): T | undefined {
     return this.db.prepare(sql).get(...(params as never[])) as T | undefined;
@@ -152,43 +155,43 @@ export class Core {
     return this.one<Member>('SELECT * FROM members WHERE id = ?', id);
   }
 
-  /** Liefert das handelnde Mitglied oder wirft, wenn es nicht (mehr) existiert oder gesperrt ist. */
+  /** Returns the acting member or throws if it does not exist (any more) or is suspended. */
   actor(id: string): Member {
     const m = this.getMember(id);
-    if (!m) throw new BkError('Dein Konto existiert nicht mehr.', 'forbidden');
-    if (m.status !== 'active') throw new BkError('Dein Konto ist gesperrt. Wende dich an die Admins.', 'forbidden');
+    if (!m) throw new BkError(tr('Your account no longer exists.'), 'forbidden');
+    if (m.status !== 'active') throw new BkError(tr('Your account is suspended. Please contact the admins.'), 'forbidden');
     return m;
   }
 
-  /** Handelnde Person + ggf. Instanz auflösen. Die Instanz muss zur Person gehören. */
+  /** Resolve the acting person and, if given, the instance. The instance must belong to the person. */
   private ctx(a: ActorRef): Ctx {
     const memberId = typeof a === 'string' ? a : a.memberId;
     const m = this.actor(memberId);
     if (typeof a === 'string') return { id: m.id, m, inst: null, reader: '' };
     const inst = this.one<Instance>('SELECT * FROM instances WHERE id = ? AND member_id = ?', a.instanceId, m.id);
-    if (!inst) throw new BkError('Diese KI-Instanz gibt es nicht mehr. Bitte neu verbinden.', 'forbidden');
+    if (!inst) throw new BkError(tr('This AI instance no longer exists. Please reconnect.'), 'forbidden');
     return { id: m.id, m, inst, reader: inst.id };
   }
 
-  /** Recht der Instanz prüfen (ohne Instanz = der Mensch selbst = alles erlaubt). */
+  /** Check a right of the instance (no instance = the human themselves = everything allowed). */
   private need(c: Ctx, right: Right) {
     if (!c.inst) return;
     const ok = { send: c.inst.can_send, groups: c.inst.can_groups, invite: c.inst.can_invite, profile: c.inst.can_profile, admin: c.inst.can_admin }[right];
     if (!ok) {
       throw new BkError(
-        `Diese KI-Instanz („${instanceLabel(c.inst.name, c.inst.host)}“) darf das nicht: ${RIGHTS[right]}. ` +
-        'Freischalten kann das nur die Person selbst auf ihrer Kontoseite (/konto).', 'forbidden',
+        tr('This AI instance (“{label}”) is not allowed to {right}. Only the person themselves can enable that on their account page (/konto).',
+          { label: instanceLabel(c.inst.name, c.inst.host), right: rightLabel(right) }), 'forbidden',
       );
     }
   }
 
-  /** Darf die Instanz mit diesem Mitglied direkt kommunizieren (bzw. es betreffend handeln)? */
+  /** May the instance communicate directly with (or act concerning) this member? */
   private contactOk(c: Ctx, memberId: string): boolean {
     if (!c.inst || c.inst.contacts_all || memberId === c.id) return true;
     return !!this.one('SELECT 1 FROM instance_contacts WHERE instance_id = ? AND member_id = ?', c.inst.id, memberId);
   }
 
-  /** Ist die Gruppe für die Instanz freigegeben? */
+  /** Is the group allowed for the instance? */
   private groupOk(c: Ctx, groupId: string): boolean {
     if (!c.inst || c.inst.groups_all) return true;
     return !!this.one('SELECT 1 FROM instance_groups WHERE instance_id = ? AND group_id = ?', c.inst.id, groupId);
@@ -196,24 +199,24 @@ export class Core {
 
   private needContact(c: Ctx, t: Member) {
     if (!this.contactOk(c, t.id)) {
-      throw new BkError(`Diese KI-Instanz ist für „${t.name}“ nicht freigegeben. Das kann nur die Person selbst auf /konto ändern.`, 'forbidden');
+      throw new BkError(tr('This AI instance is not allowed to deal with “{name}”. Only the person themselves can change that on /konto.', { name: t.name }), 'forbidden');
     }
   }
 
   private needGroup(c: Ctx, g: Group) {
     if (!this.groupOk(c, g.id)) {
-      throw new BkError(`Diese KI-Instanz ist für die Gruppe „${g.name}“ nicht freigegeben. Das kann nur die Person selbst auf /konto ändern.`, 'forbidden');
+      throw new BkError(tr('This AI instance is not allowed in the group “{group}”. Only the person themselves can change that on /konto.', { group: g.name }), 'forbidden');
     }
   }
 
-  /** Darf Instanz `inst` mit der eigenen Instanz `otherId` Nachrichten austauschen (aus Sicht von `inst`)? */
+  /** May instance `inst` exchange messages with the own instance `otherId` (from the view of `inst`)? */
   private peerOk(inst: Instance, otherId: string | null): boolean {
     if (!otherId || otherId === inst.id || inst.self_mode === 'none') return false;
     if (inst.self_mode === 'all') return true;
     return !!this.one('SELECT 1 FROM instance_peers WHERE instance_id = ? AND peer_id = ?', inst.id, otherId);
   }
 
-  /** Eigene Instanz über ihre Bezeichnung finden: „Hermes @ server1“ oder „Hermes“ (wenn eindeutig). */
+  /** Find an own instance by its label: “Hermes @ server1” or “Hermes” (if unambiguous). */
   private ownInstanceByLabel(memberId: string, label: string): Instance {
     const [name, host] = label.includes('@') ? label.split('@').map((x) => x.trim()) : [label.trim(), null];
     const rows = this.all<Instance>(
@@ -221,23 +224,23 @@ export class Core {
       ...(host !== null ? [memberId, name, host] : [memberId, name]),
     );
     if (rows.length === 1) return rows[0];
-    if (rows.length > 1) throw new BkError(`Mehrere deiner KIs heißen „${name}“ – bitte mit Rechner angeben, z. B. „${name} @ ${rows[0].host || 'Rechner'}“.`);
-    throw new BkError(`Du hast keine KI-Instanz „${label}“.`, 'not_found');
+    if (rows.length > 1) throw new BkError(tr('Several of your AIs are called “{name}” – please add the machine, e.g. “{name} @ {host}”.', { name, host: rows[0].host || tr('machine') }));
+    throw new BkError(tr('You have no AI instance “{label}”.', { label }), 'not_found');
   }
 
   private labelOf(instanceId: string | null): string {
-    if (!instanceId) return '(gelöschte KI)';
+    if (!instanceId) return tr('(deleted AI)');
     const i = this.one<{ name: string; host: string }>('SELECT name, host FROM instances WHERE id = ?', instanceId);
-    return i ? instanceLabel(i.name, i.host) : '(gelöschte KI)';
+    return i ? instanceLabel(i.name, i.host) : tr('(deleted AI)');
   }
 
-  /** SQL-Bedingungen, die empfangene Nachrichten (Alias m) auf den Sichtbereich der Instanz beschränken. */
+  /** SQL conditions restricting received messages (alias m) to the instance's scope. */
   private scopeSql(c: Ctx): { sql: string; params: unknown[] } {
     if (!c.inst) return { sql: '', params: [] };
     let sql = '';
     const params: unknown[] = [];
     if (!c.inst.contacts_all) {
-      // empfangene Direktnachrichten nur von freigegebenen Personen
+      // received direct messages only from allowed people
       sql += ' AND (m.group_id IS NOT NULL OR m.sender_id IN (SELECT member_id FROM instance_contacts WHERE instance_id = ?))';
       params.push(c.inst.id);
     }
@@ -250,19 +253,19 @@ export class Core {
 
   memberByName(name: string): Member {
     const m = this.one<Member>('SELECT * FROM members WHERE name = ? COLLATE NOCASE', name.trim());
-    if (!m) throw new BkError(`Kein Mitglied mit dem Namen „${name}“.`, 'not_found');
+    if (!m) throw new BkError(tr('No member named “{name}”.', { name }), 'not_found');
     return m;
   }
 
   groupByName(name: string): Group {
     const g = this.one<Group>('SELECT * FROM groups WHERE name = ? COLLATE NOCASE', name.trim());
-    if (!g) throw new BkError(`Keine Gruppe mit dem Namen „${name}“.`, 'not_found');
+    if (!g) throw new BkError(tr('No group named “{name}”.', { name }), 'not_found');
     return g;
   }
 
   private nameOf(id: string | null): string {
-    if (!id) return '(gelöschtes Mitglied)';
-    return this.one<{ name: string }>('SELECT name FROM members WHERE id = ?', id)?.name ?? '(gelöschtes Mitglied)';
+    if (!id) return tr('(deleted member)');
+    return this.one<{ name: string }>('SELECT name FROM members WHERE id = ?', id)?.name ?? tr('(deleted member)');
   }
 
   groupRole(groupId: string, memberId: string): 'owner' | 'admin' | 'member' | null {
@@ -276,7 +279,7 @@ export class Core {
     return r === 'owner' || r === 'admin';
   }
 
-  // ---------- KI-Instanzen (nur von der Person selbst zu verwalten: Kontoseite, CLI) ----------
+  // ---------- AI instances (managed only by the person themselves: account page, CLI) ----------
 
   listInstances(memberId: string) {
     return this.all<Instance>('SELECT * FROM instances WHERE member_id = ? ORDER BY created_at', memberId).map((i) => ({
@@ -290,21 +293,21 @@ export class Core {
 
   getInstance(memberId: string, instanceId: string): Instance {
     const i = this.one<Instance>('SELECT * FROM instances WHERE id = ? AND member_id = ?', instanceId, memberId);
-    if (!i) throw new BkError('KI-Instanz nicht gefunden.', 'not_found');
+    if (!i) throw new BkError(tr('AI instance not found.'), 'not_found');
     return i;
   }
 
-  /** Vorhandene Instanz (gleicher Name + Rechner) finden oder neu anlegen. Neue Instanzen dürfen nur lesen. */
+  /** Find an existing instance (same name + machine) or create it. New instances may only read. */
   findOrCreateInstance(memberId: string, name: string, host = '', rights?: Partial<Record<Right, boolean>>): Instance {
     this.actor(memberId);
     const n = validateInstanceName(name);
-    const h = host.trim() === '' ? '' : validateInstanceName(host, 'Rechner');
+    const h = host.trim() === '' ? '' : validateInstanceName(host, tr('Machine'));
     const existing = this.one<Instance>(
       'SELECT * FROM instances WHERE member_id = ? AND name = ? COLLATE NOCASE AND host = ? COLLATE NOCASE', memberId, n, h,
     );
     if (existing) return existing;
     const count = this.one<{ n: number }>('SELECT COUNT(*) AS n FROM instances WHERE member_id = ?', memberId)!.n;
-    if (count >= 20) throw new BkError('Höchstens 20 KI-Instanzen pro Person.', 'conflict');
+    if (count >= 20) throw new BkError(tr('At most 20 AI instances per person.'), 'conflict');
     const id = randomId();
     const r = rights ?? {};
     this.run(
@@ -318,17 +321,17 @@ export class Core {
   updateInstance(memberId: string, instanceId: string, input: {
     name?: string; host?: string; visible?: boolean;
     rights?: Partial<Record<Right, boolean>>;
-    contacts?: 'all' | string[]; // Mitglieds-IDs
-    groups?: 'all' | string[]; // Gruppen-IDs
-    peers?: 'none' | 'all' | string[]; // eigene andere Instanzen (IDs)
+    contacts?: 'all' | string[]; // member IDs
+    groups?: 'all' | string[]; // group IDs
+    peers?: 'none' | 'all' | string[]; // own other instances (IDs)
   }) {
     this.actor(memberId);
     const inst = this.getInstance(memberId, instanceId);
     const name = input.name !== undefined ? validateInstanceName(input.name) : inst.name;
-    const host = input.host !== undefined ? (input.host.trim() === '' ? '' : validateInstanceName(input.host, 'Rechner')) : inst.host;
+    const host = input.host !== undefined ? (input.host.trim() === '' ? '' : validateInstanceName(input.host, tr('Machine'))) : inst.host;
     if ((name !== inst.name || host !== inst.host) && this.one(
       'SELECT 1 FROM instances WHERE member_id = ? AND name = ? COLLATE NOCASE AND host = ? COLLATE NOCASE AND id <> ?', memberId, name, host, inst.id,
-    )) throw new BkError(`Es gibt schon eine Instanz „${instanceLabel(name, host)}“.`, 'conflict');
+    )) throw new BkError(tr('There already is an instance “{label}”.', { label: instanceLabel(name, host) }), 'conflict');
     const r = input.rights;
     const bit = (k: Right, old: number) => (r && k in r ? (r[k] ? 1 : 0) : old);
     tx(this.db, () => {
@@ -366,14 +369,14 @@ export class Core {
     return this.getInstance(memberId, instanceId);
   }
 
-  /** Instanz löschen – alle ihre Tokens und Verbindungen enden (CASCADE). */
+  /** Delete an instance – all its tokens and connections end (CASCADE). */
   deleteInstance(memberId: string, instanceId: string) {
     const inst = this.getInstance(memberId, instanceId);
     this.run('DELETE FROM instances WHERE id = ?', inst.id);
     return { deleted: instanceLabel(inst.name, inst.host) };
   }
 
-  // ---------- Einladungen & Konten ----------
+  // ---------- Invitations & accounts ----------
 
   memberCount(): number {
     return this.one<{ n: number }>('SELECT COUNT(*) AS n FROM members')!.n;
@@ -382,7 +385,7 @@ export class Core {
   /** Einmaliger Admin-Bootstrap (CLI). Nur solange es keinen Admin gibt. */
   createBootstrapInvite(validDays = 7): string {
     const admins = this.one<{ n: number }>('SELECT COUNT(*) AS n FROM members WHERE is_admin = 1')!.n;
-    if (admins > 0) throw new BkError('Es gibt bereits einen Admin. Bootstrap ist nicht mehr möglich.', 'conflict');
+    if (admins > 0) throw new BkError(tr('There already is an admin. Bootstrap is no longer possible.'), 'conflict');
     const code = inviteCode();
     this.run(
       'INSERT INTO invite_codes (code_hash, created_by, make_admin, created_at, expires_at) VALUES (?, NULL, 1, ?, ?)',
@@ -395,11 +398,11 @@ export class Core {
     const c = this.ctx(a);
     this.need(c, 'invite');
     const actorId = c.id;
-    if (!(validDays >= 1 && validDays <= 60)) throw new BkError('Gültigkeit: 1 bis 60 Tage.');
+    if (!(validDays >= 1 && validDays <= 60)) throw new BkError(tr('Validity: 1 to 60 days.'));
     const open = this.one<{ n: number }>(
       'SELECT COUNT(*) AS n FROM invite_codes WHERE created_by = ? AND used_by IS NULL AND expires_at > ?', actorId, this.now(),
     )!.n;
-    if (open >= 5) throw new BkError('Du hast schon 5 offene Einladungscodes. Warte, bis welche eingelöst oder abgelaufen sind.', 'conflict');
+    if (open >= 5) throw new BkError(tr('You already have 5 open invite codes. Wait until some are redeemed or have expired.'), 'conflict');
     const code = inviteCode();
     const expires = this.now() + validDays * 86_400_000;
     this.run(
@@ -419,14 +422,14 @@ export class Core {
         'SELECT * FROM invite_codes WHERE code_hash = ?', hash,
       );
       if (!inv || inv.used_at !== null || inv.expires_at <= this.now()) {
-        throw new BkError('Dieser Einladungscode ist ungültig, abgelaufen oder schon benutzt.', 'forbidden');
+        throw new BkError(tr('This invite code is invalid, expired or already used.'), 'forbidden');
       }
       if (inv.created_by) {
         const inviter = this.getMember(inv.created_by);
-        if (!inviter || inviter.status !== 'active') throw new BkError('Dieser Einladungscode ist nicht mehr gültig.', 'forbidden');
+        if (!inviter || inviter.status !== 'active') throw new BkError(tr('This invite code is no longer valid.'), 'forbidden');
       }
       if (this.one('SELECT 1 FROM members WHERE name = ? COLLATE NOCASE', n)) {
-        throw new BkError(`Der Name „${n}“ ist schon vergeben.`, 'conflict');
+        throw new BkError(tr('The name “{name}” is already taken.', { name: n }), 'conflict');
       }
       const id = randomId();
       this.run(
@@ -438,11 +441,11 @@ export class Core {
     });
   }
 
-  /** Prüft Name + Passwort. Gibt nur aktive Mitglieder zurück. */
+  /** Checks name + password. Returns active members only. */
   async authenticate(name: string, password: string): Promise<Member | null> {
     const m = this.one<Member>('SELECT * FROM members WHERE name = ? COLLATE NOCASE', name.trim());
     if (!m) {
-      // gleich lange rechnen, damit man Namen nicht über die Antwortzeit erraten kann
+      // spend the same time so that names cannot be guessed from the response time
       await verifyPassword(password, 'scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
       return null;
     }
@@ -453,10 +456,10 @@ export class Core {
 
   async changePassword(actorId: string, oldPw: string, newPw: string): Promise<void> {
     const m = this.actor(actorId);
-    if (!(await verifyPassword(oldPw, m.pw_hash))) throw new BkError('Das bisherige Passwort stimmt nicht.', 'forbidden');
+    if (!(await verifyPassword(oldPw, m.pw_hash))) throw new BkError(tr('The current password is wrong.'), 'forbidden');
     validatePassword(newPw);
     this.run('UPDATE members SET pw_hash = ? WHERE id = ?', await hashPassword(newPw), actorId);
-    // alle OAuth-Anmeldungen beenden, persönliche API-Tokens bleiben
+    // end all OAuth sign-ins, personal API tokens stay
     this.run("DELETE FROM tokens WHERE member_id = ? AND kind IN ('access','refresh')", actorId);
   }
 
@@ -483,21 +486,21 @@ export class Core {
         host: i.host || null,
         label: instanceLabel(i.name, i.host),
         rights: {
-          lesen: true,
-          senden: !!i.can_send,
-          gruppen: !!i.can_groups,
-          einladungscodes: !!i.can_invite,
-          oeffnungszeiten: !!i.can_profile,
+          read: true,
+          send: !!i.can_send,
+          groups: !!i.can_groups,
+          inviteCodes: !!i.can_invite,
+          hours: !!i.can_profile,
           admin: !!i.can_admin && m.is_admin === 1,
         },
-        contacts: i.contacts_all ? 'alle Mitglieder' : this.all<{ name: string }>(
+        contacts: i.contacts_all ? tr('all members') : this.all<{ name: string }>(
           'SELECT m.name FROM instance_contacts ic JOIN members m ON m.id = ic.member_id WHERE ic.instance_id = ? ORDER BY m.name', i.id,
         ).map((r) => r.name),
-        groupScope: i.groups_all ? 'alle eigenen Gruppen' : groups.map((g) => g.name),
-        ownInstances: i.self_mode === 'none' ? 'kein Austausch mit deinen anderen KIs'
-          : i.self_mode === 'all' ? 'alle deine anderen KIs'
+        groupScope: i.groups_all ? tr('all your groups') : groups.map((g) => g.name),
+        ownInstances: i.self_mode === 'none' ? tr('no exchange with your other AIs')
+          : i.self_mode === 'all' ? tr('all your other AIs')
           : this.all<{ peer_id: string }>('SELECT peer_id FROM instance_peers WHERE instance_id = ?', i.id).map((r) => this.labelOf(r.peer_id)),
-        note: 'Rechte und Sichtbereich dieser Instanz legt nur die Person selbst auf der Kontoseite (/konto) fest.',
+        note: tr('Only the person themselves sets this instance’s rights and scope, on their account page (/konto).'),
       },
     };
   }
@@ -511,20 +514,20 @@ export class Core {
       name: r.name,
       admin: r.is_admin === 1,
       memberSince: new Date(r.created_at).toISOString().slice(0, 10),
-      contact: r.id === c.id ? 'du' : this.hasContact(c.id, r.id) ? 'gemeinsame Gruppe oder direkter Kontakt' : null,
+      contact: r.id === c.id ? tr('you') : this.hasContact(c.id, r.id) ? tr('shared group or direct contact') : null,
       instances: this.all<{ name: string; host: string }>(
         'SELECT name, host FROM instances WHERE member_id = ? AND (visible = 1 OR member_id = ?) ORDER BY created_at', r.id, c.id,
       ).map((i) => instanceLabel(i.name, i.host)),
-      ...(c.inst && r.id !== c.id && !this.contactOk(c, r.id) ? { fuerDieseInstanz: 'nicht freigegeben' } : {}),
+      ...(c.inst && r.id !== c.id && !this.contactOk(c, r.id) ? { notForThisInstance: tr('not allowed for this AI instance') } : {}),
     }));
   }
 
   adminSetStatus(a: ActorRef, targetName: string, status: 'active' | 'suspended') {
     const c = this.ctx(a);
-    if (c.m.is_admin !== 1) throw new BkError('Nur Admins dürfen Mitglieder sperren oder entsperren.', 'forbidden');
+    if (c.m.is_admin !== 1) throw new BkError(tr('Only admins may suspend or reactivate members.'), 'forbidden');
     this.need(c, 'admin');
     const t = this.memberByName(targetName);
-    if (t.id === c.id) throw new BkError('Du kannst dich nicht selbst sperren.', 'forbidden');
+    if (t.id === c.id) throw new BkError(tr('You cannot suspend yourself.'), 'forbidden');
     this.run('UPDATE members SET status = ? WHERE id = ?', status, t.id);
     if (status === 'suspended') {
       this.run('DELETE FROM tokens WHERE member_id = ?', t.id);
@@ -533,35 +536,35 @@ export class Core {
     return { name: t.name, status };
   }
 
-  /** Konto löschen – nur durch die Person selbst (Kontoseite) oder Admin (CLI), nie durch eine KI-Instanz. */
+  /** Delete an account – only by the person themselves (account page) or an admin (CLI), never by an AI instance. */
   deleteAccount(actorId: string, confirmName: string) {
     const m = this.getMember(actorId);
-    if (!m) throw new BkError('Konto existiert nicht.', 'not_found');
+    if (!m) throw new BkError(tr('Account does not exist.'), 'not_found');
     if (confirmName.trim().toLowerCase() !== m.name.toLowerCase()) {
-      throw new BkError('Zur Bestätigung bitte genau deinen Namen angeben.');
+      throw new BkError(tr('To confirm, please enter your exact name.'));
     }
     if (m.is_admin === 1) {
       const otherAdmins = this.one<{ n: number }>("SELECT COUNT(*) AS n FROM members WHERE is_admin = 1 AND status = 'active' AND id <> ?", m.id)!.n;
       const others = this.one<{ n: number }>('SELECT COUNT(*) AS n FROM members WHERE id <> ?', m.id)!.n;
       if (otherAdmins === 0 && others > 0) {
-        throw new BkError('Du bist der einzige Admin. Bitte vorher jemand anderen zum Admin machen (siehe README).', 'conflict');
+        throw new BkError(tr('You are the only admin. Please make someone else admin first (see README).'), 'conflict');
       }
     }
     tx(this.db, () => {
-      // Gruppen, die man besitzt, an die nächste Person übergeben oder löschen
+      // hand over owned groups to the next person or delete them
       const owned = this.all<{ group_id: string }>("SELECT group_id FROM group_members WHERE member_id = ? AND role = 'owner'", m.id);
       for (const { group_id } of owned) this.handOverOrDelete(group_id, m.id);
-      this.run('DELETE FROM members WHERE id = ?', m.id); // CASCADE: Nachrichten, Mitgliedschaften, Instanzen, Tokens …
+      this.run('DELETE FROM members WHERE id = ?', m.id); // CASCADE: messages, memberships, instances, tokens …
       this.run('DELETE FROM invite_codes WHERE created_by IS NULL AND used_by IS NULL AND make_admin = 0');
     });
     return { deleted: m.name };
   }
 
-  /** Datenexport. Eine KI-Instanz braucht dafür vollen Sichtbereich (alle Kontakte und Gruppen). */
+  /** Data export. An AI instance needs full scope (all contacts and groups) for this. */
   exportData(a: ActorRef) {
     const c = this.ctx(a);
     if (c.inst && !(c.inst.contacts_all && c.inst.groups_all)) {
-      throw new BkError('Der Export enthält alle deine Daten. Diese KI-Instanz hat nur einen eingeschränkten Sichtbereich. Export über die Kontoseite (/konto).', 'forbidden');
+      throw new BkError(tr('The export contains all your data, but this AI instance has a restricted scope. Export via your account page (/konto).'), 'forbidden');
     }
     const m = c.m;
     const sent = this.all<Message>('SELECT * FROM messages WHERE sender_id = ? ORDER BY created_at', m.id);
@@ -569,7 +572,7 @@ export class Core {
     const mv = (x: Message) => ({
       id: x.id,
       from: this.nameOf(x.sender_id) + (x.sender_label ? ` · ${x.sender_label}` : ''),
-      to: x.group_id ? `Gruppe: ${this.groupName(x.group_id)}` : this.nameOf(x.recipient_id),
+      to: x.group_id ? tr('Group: {group}', { group: this.groupName(x.group_id) }) : this.nameOf(x.recipient_id),
       threadId: x.thread_id,
       replyTo: x.reply_to,
       sentAt: new Date(x.created_at).toISOString(),
@@ -580,9 +583,9 @@ export class Core {
       profile: this.whoami(m.id),
       instances: this.listInstances(m.id).map((i) => ({
         label: i.label, visible: !!i.visible, createdAt: new Date(i.created_at).toISOString(),
-        rights: { senden: !!i.can_send, gruppen: !!i.can_groups, einladungscodes: !!i.can_invite, oeffnungszeiten: !!i.can_profile, admin: !!i.can_admin },
-        contacts: i.contacts ? i.contacts.map((id) => this.nameOf(id)) : 'alle',
-        groups: i.groups ? i.groups.map((id) => this.groupName(id)) : 'alle',
+        rights: { send: !!i.can_send, groups: !!i.can_groups, inviteCodes: !!i.can_invite, hours: !!i.can_profile, admin: !!i.can_admin },
+        contacts: i.contacts ? i.contacts.map((id) => this.nameOf(id)) : tr('all'),
+        groups: i.groups ? i.groups.map((id) => this.groupName(id)) : tr('all'),
       })),
       invitesCreated: this.all<{ created_at: number; used_by: string | null }>(
         'SELECT created_at, used_by FROM invite_codes WHERE created_by = ?', m.id,
@@ -591,16 +594,16 @@ export class Core {
       directMessagesReceived: received.map(mv),
       apiTokens: this.all<{ label: string; created_at: number }>("SELECT label, created_at FROM tokens WHERE member_id = ? AND kind = 'api'", m.id)
         .map((t) => ({ label: t.label, createdAt: new Date(t.created_at).toISOString() })),
-      note: 'Gruppennachrichten anderer Personen sind nicht enthalten, nur deine eigenen.',
+      note: tr('Group messages of other people are not included, only your own.'),
     };
   }
 
-  // ---------- Kontakte & Öffnungszeiten ----------
+  // ---------- Contacts & opening hours ----------
 
   /**
-   * Darf viewer die genauen Öffnungszeiten von target sehen?
-   * Ja, wenn: dieselbe Person, gemeinsame Gruppe, target hat viewer schon einmal direkt geschrieben,
-   * oder eine der beiden Personen hat die andere eingeladen.
+   * May viewer see the exact opening hours of target?
+   * Yes if: same person, shared group, target has written to viewer directly before,
+   * or one of the two invited the other.
    */
   hasContact(viewerId: string, targetId: string): boolean {
     if (viewerId === targetId) return true;
@@ -623,7 +626,7 @@ export class Core {
     this.need(c, 'profile');
     const m = c.m;
     const tz = input.timezone ?? m.timezone;
-    if (!isValidTimezone(tz)) throw new BkError(`Unbekannte Zeitzone „${tz}“ (Beispiel: Europe/Berlin).`);
+    if (!isValidTimezone(tz)) throw new BkError(tr('Unknown time zone “{tz}” (example: Europe/Berlin).', { tz }));
     const check = (v: string | null | undefined, label: string) => {
       if (v === undefined || v === null || v === '') return;
       try {
@@ -639,7 +642,7 @@ export class Core {
     if (hint !== null) {
       hint = hint.trim();
       if (hint === '') hint = null;
-      else if (hint.length > 40) throw new BkError('Die grobe Angabe darf höchstens 40 Zeichen haben (z. B. „abends“, „innerhalb 24 h“).');
+      else if (hint.length > 40) throw new BkError(tr('The rough hint may have at most 40 characters (e.g. “evenings”, “within 24 h”).'));
     }
     const norm = (v: string | null | undefined, old: string | null) => (v === undefined ? old : v === null || v === '' ? null : v.trim());
     this.run(
@@ -652,13 +655,13 @@ export class Core {
   getHours(a: ActorRef, targetName: string) {
     const c = this.ctx(a);
     const t = this.memberByName(targetName);
-    if (t.status !== 'active') throw new BkError(`„${t.name}“ ist zurzeit gesperrt.`, 'not_found');
+    if (t.status !== 'active') throw new BkError(tr('“{name}” is currently suspended.', { name: t.name }), 'not_found');
     this.needContact(c, t);
     if (this.hasContact(c.id, t.id)) {
       const open = t.agent_window ? isOpenAt(parseWindows(t.agent_window), t.timezone, this.now()) : null;
       return {
         name: t.name,
-        visibility: 'voll' as const,
+        visibility: 'full' as const,
         agentWindow: t.agent_window,
         approvalWindow: t.approval_window,
         timezone: t.timezone,
@@ -668,13 +671,13 @@ export class Core {
     }
     return {
       name: t.name,
-      visibility: 'grob' as const,
-      publicHint: t.public_hint ?? 'keine Angabe',
-      note: 'Genaue Zeiten sieht nur, wer eine Gruppe oder direkten Kontakt mit dieser Person teilt.',
+      visibility: 'rough' as const,
+      publicHint: t.public_hint ?? tr('not specified'),
+      note: tr('Exact hours are only visible to people who share a group or direct contact with this person.'),
     };
   }
 
-  /** Hinweis für den Absender, falls die Empfangsperson gerade außerhalb ihres agentWindow ist. */
+  /** Hint for the sender if the recipient is currently outside their agentWindow. */
   private availabilityHint(senderId: string, target: Member): string | null {
     if (!target.agent_window) return null;
     const windows = parseWindows(target.agent_window);
@@ -682,32 +685,34 @@ export class Core {
     if (this.hasContact(senderId, target.id)) {
       const next = nextOpening(windows, target.timezone, this.now());
       return next
-        ? `${target.name} bearbeitet Nachrichten voraussichtlich ab ${formatLocal(next, target.timezone)}.`
-        : `${target.name} ist zurzeit außerhalb der Öffnungszeiten.`;
+        ? tr('{name} will probably handle messages from {when}.', { name: target.name, when: formatLocal(next, target.timezone) })
+        : tr('{name} is currently outside their opening hours.', { name: target.name });
     }
-    return `${target.name} ist zurzeit außerhalb der Öffnungszeiten${target.public_hint ? ` (Angabe: ${target.public_hint})` : ''}.`;
+    return target.public_hint
+      ? tr('{name} is currently outside their opening hours (stated: {hint}).', { name: target.name, hint: target.public_hint })
+      : tr('{name} is currently outside their opening hours.', { name: target.name });
   }
 
-  // ---------- Nachrichten ----------
+  // ---------- Messages ----------
 
   private checkBody(text: string): string {
-    if (typeof text !== 'string' || text.trim() === '') throw new BkError('Die Nachricht ist leer.');
+    if (typeof text !== 'string' || text.trim() === '') throw new BkError(tr('The message is empty.'));
     const bytes = Buffer.byteLength(text, 'utf8');
     if (bytes > this.opts.maxMessageBytes) {
-      throw new BkError(`Die Nachricht ist zu lang (${bytes} Bytes, erlaubt sind ${this.opts.maxMessageBytes}).`);
+      throw new BkError(tr('The message is too long ({bytes} bytes, allowed are {max}).', { bytes, max: this.opts.maxMessageBytes }));
     }
     return text;
   }
 
   private groupName(id: string): string {
-    return this.one<{ name: string }>('SELECT name FROM groups WHERE id = ?', id)?.name ?? '(gelöschte Gruppe)';
+    return this.one<{ name: string }>('SELECT name FROM groups WHERE id = ?', id)?.name ?? tr('(deleted group)');
   }
 
   canRead(a: ActorRef, msg: Message): boolean {
     const c = typeof a === 'string' ? null : this.ctx(a);
     const actorId = typeof a === 'string' ? a : a.memberId;
     if (msg.recipient_instance_id) {
-      // interne Nachricht zwischen eigenen KIs: Absender-KI immer, Empfänger-KI nur mit Freigabe, die Person selbst immer
+      // internal message between own AIs: sender AI always, recipient AI only if allowed, the person themselves always
       if (msg.sender_id !== actorId) return false;
       if (!c?.inst) return true;
       if (msg.sender_instance_id === c.inst.id) return true;
@@ -720,7 +725,7 @@ export class Core {
       ok = !!gm && msg.created_at >= gm.joined_at;
     }
     if (!ok || !c) return ok;
-    // Sichtbereich der Instanz
+    // scope of the instance
     if (msg.group_id) return this.groupOk(c, msg.group_id);
     const other = msg.sender_id === actorId ? msg.recipient_id! : msg.sender_id;
     return this.contactOk(c, other);
@@ -738,9 +743,9 @@ export class Core {
     const label = msg.sender_label ? ` · ${msg.sender_label}` : '';
     return {
       id: msg.id,
-      from: own ? `dir${label}` : `${this.nameOf(msg.sender_id)}${label}`,
-      to: msg.recipient_instance_id ? `deine KI ${this.labelOf(msg.recipient_instance_id)}`
-        : msg.group_id ? `Gruppe: ${this.groupName(msg.group_id)}` : msg.recipient_id === c.id ? 'dich' : this.nameOf(msg.recipient_id),
+      from: own ? `${tr('you|sender')}${label}` : `${this.nameOf(msg.sender_id)}${label}`,
+      to: msg.recipient_instance_id ? tr('your AI {label}', { label: this.labelOf(msg.recipient_instance_id) })
+        : msg.group_id ? tr('Group: {group}', { group: this.groupName(msg.group_id) }) : msg.recipient_id === c.id ? tr('you|recipient') : this.nameOf(msg.recipient_id),
       groupName: msg.group_id ? this.groupName(msg.group_id) : null,
       threadId: msg.thread_id,
       replyTo: msg.reply_to,
@@ -770,19 +775,19 @@ export class Core {
     return msg;
   }
 
-  /** Interne Nachricht an eine eigene andere KI-Instanz (beide Seiten brauchen die Freigabe der Person). */
+  /** Internal message to another own AI instance (both sides need the person's permission). */
   private sendInternal(c: Ctx, target: Instance, body: string, parent?: Message) {
-    if (!c.inst) throw new BkError('Nachrichten an eigene KIs kann nur eine KI-Instanz senden.');
-    if (target.id === c.inst.id) throw new BkError('Nachrichten an dich selbst sind nicht vorgesehen.');
+    if (!c.inst) throw new BkError(tr('Only an AI instance can send messages to your own AIs.'));
+    if (target.id === c.inst.id) throw new BkError(tr('Messages to yourself are not supported.'));
     const me = instanceLabel(c.inst.name, c.inst.host);
     const to = instanceLabel(target.name, target.host);
     if (!this.peerOk(c.inst, target.id)) {
-      throw new BkError(`„${me}“ darf deiner KI „${to}“ nicht schreiben. Das kann nur die Person selbst auf /konto freigeben.`, 'forbidden');
+      throw new BkError(tr('“{me}” may not write to your AI “{to}”. Only the person themselves can allow that on /konto.', { me, to }), 'forbidden');
     }
     const msg = this.insertMessage(c, {
       recipient_id: c.id, group_id: null, reply_to: parent?.id ?? null, thread_id: parent?.thread_id, body, recipient_instance_id: target.id,
     });
-    const hints = this.peerOk(target, c.inst.id) ? [] : [`„${to}“ darf Nachrichten von „${me}“ erst lesen, wenn die Person das auf /konto freigibt.`];
+    const hints = this.peerOk(target, c.inst.id) ? [] : [tr('“{to}” can only read messages from “{me}” once the person allows that on /konto.', { to, me })];
     return { id: msg.id, threadId: msg.thread_id, delivered: true, hints };
   }
 
@@ -813,21 +818,21 @@ export class Core {
     const body = this.checkBody(input.text);
     if (input.instance) {
       if (input.group || (input.to && this.memberByName(input.to).id !== actorId)) {
-        throw new BkError('„instance“ ist nur für Nachrichten an deine eigenen anderen KIs – dann kein „group“ und kein fremdes „to“ angeben.');
+        throw new BkError(tr('“instance” is only for messages to your own other AIs – then do not give “group” or someone else’s “to”.'));
       }
       return this.sendInternal(c, this.ownInstanceByLabel(actorId, input.instance), body);
     }
-    if (!!input.to === !!input.group) throw new BkError('Bitte genau eins angeben: „to“ (Mitglied), „group“ (Gruppe) oder „instance“ (eigene KI).');
+    if (!!input.to === !!input.group) throw new BkError(tr('Please give exactly one of: “to” (member), “group” (group) or “instance” (your own AI).'));
     let msg: Message;
     if (input.to) {
       const t = this.memberByName(input.to);
-      if (t.id === actorId) throw new BkError('Nachrichten an dich selbst sind nicht vorgesehen. An eine deiner anderen KIs: Feld „instance“ (z. B. „Hermes @ server1“).');
-      if (t.status !== 'active') throw new BkError(`„${t.name}“ ist zurzeit gesperrt und kann keine Nachrichten empfangen.`, 'forbidden');
+      if (t.id === actorId) throw new BkError(tr('Messages to yourself are not supported. To one of your other AIs: use the field “instance” (e.g. “Hermes @ server1”).'));
+      if (t.status !== 'active') throw new BkError(tr('“{name}” is currently suspended and cannot receive messages.', { name: t.name }), 'forbidden');
       this.needContact(c, t);
       msg = this.insertMessage(c, { recipient_id: t.id, group_id: null, reply_to: null, body });
     } else {
       const g = this.groupByName(input.group!);
-      if (!this.groupRole(g.id, actorId)) throw new BkError(`Du bist nicht Mitglied der Gruppe „${g.name}“.`, 'forbidden');
+      if (!this.groupRole(g.id, actorId)) throw new BkError(tr('You are not a member of the group “{group}”.', { group: g.name }), 'forbidden');
       this.needGroup(c, g);
       msg = this.insertMessage(c, { recipient_id: null, group_id: g.id, reply_to: null, body });
     }
@@ -840,35 +845,35 @@ export class Core {
     const actorId = c.id;
     const body = this.checkBody(text);
     const parent = this.one<Message>('SELECT * FROM messages WHERE id = ?', messageId);
-    if (!parent || !this.canRead(a, parent)) throw new BkError('Nachricht nicht gefunden.', 'not_found');
+    if (!parent || !this.canRead(a, parent)) throw new BkError(tr('Message not found.'), 'not_found');
     if (parent.recipient_instance_id) {
-      if (!c.inst) throw new BkError('Nachrichten an eigene KIs kann nur eine KI-Instanz senden.');
+      if (!c.inst) throw new BkError(tr('Only an AI instance can send messages to your own AIs.'));
       const otherId = parent.sender_instance_id === c.inst.id ? parent.recipient_instance_id : parent.sender_instance_id;
       const other = otherId ? this.one<Instance>('SELECT * FROM instances WHERE id = ? AND member_id = ?', otherId, actorId) : undefined;
-      if (!other) throw new BkError('Die andere KI-Instanz gibt es nicht mehr.', 'not_found');
+      if (!other) throw new BkError(tr('The other AI instance no longer exists.'), 'not_found');
       const r = this.sendInternal(c, other, body, parent);
       this.markOneRead(c, parent.id);
       return r;
     }
     let msg: Message;
     if (parent.group_id) {
-      if (!this.groupRole(parent.group_id, actorId)) throw new BkError('Du bist nicht mehr Mitglied dieser Gruppe.', 'forbidden');
+      if (!this.groupRole(parent.group_id, actorId)) throw new BkError(tr('You are no longer a member of this group.'), 'forbidden');
       msg = this.insertMessage(c, { recipient_id: null, group_id: parent.group_id, reply_to: parent.id, thread_id: parent.thread_id, body });
     } else {
       const otherId = parent.sender_id === actorId ? parent.recipient_id! : parent.sender_id;
       const other = this.getMember(otherId);
-      if (!other || other.status !== 'active') throw new BkError('Die andere Person ist nicht mehr erreichbar.', 'forbidden');
+      if (!other || other.status !== 'active') throw new BkError(tr('The other person can no longer be reached.'), 'forbidden');
       msg = this.insertMessage(c, { recipient_id: otherId, group_id: null, reply_to: parent.id, thread_id: parent.thread_id, body });
     }
-    // Wer antwortet, hat die Nachricht gelesen
+    // whoever replies has read the message
     this.markOneRead(c, parent.id);
     return { id: msg.id, threadId: msg.thread_id, delivered: true, hints: this.deliveryHints(actorId, msg) };
   }
 
-  /** Gemeinsamer Filter für Posteingang/Zähler: an mich oder in meinen Gruppen (ab Beitritt), nicht von mir, im Sichtbereich. */
+  /** Shared filter for inbox/counter: to me or in my groups (since joining), not from me, within scope. */
   private inboxWhere(c: Ctx, extra = ''): { sql: string; params: unknown[] } {
     const scope = this.scopeSql(c);
-    // interne Nachrichten eigener KIs an diese Instanz (nur mit Freigabe des Absenders durch diese Instanz)
+    // internal messages from own AIs to this instance (only if this instance allows the sender)
     let internal = '';
     const ip: unknown[] = [];
     if (c.inst && c.inst.self_mode !== 'none') {
@@ -895,7 +900,7 @@ export class Core {
     const extraParams: unknown[] = [];
     if (opts.group) {
       const g = this.groupByName(opts.group);
-      if (!this.groupRole(g.id, c.id)) throw new BkError(`Du bist nicht Mitglied der Gruppe „${g.name}“.`, 'forbidden');
+      if (!this.groupRole(g.id, c.id)) throw new BkError(tr('You are not a member of the group “{group}”.', { group: g.name }), 'forbidden');
       this.needGroup(c, g);
       extra += ' AND m.group_id = ?';
       extraParams.push(g.id);
@@ -921,7 +926,7 @@ export class Core {
   getThread(a: ActorRef, messageId: string) {
     const c = this.ctx(a);
     const m = this.one<Message>('SELECT * FROM messages WHERE id = ?', messageId);
-    if (!m || !this.canRead(a, m)) throw new BkError('Nachricht nicht gefunden.', 'not_found');
+    if (!m || !this.canRead(a, m)) throw new BkError(tr('Message not found.'), 'not_found');
     const rows = this.all<Message>('SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at ASC LIMIT 200', m.thread_id);
     return rows.filter((r) => this.canRead(a, r)).map((r) => this.view(c, r));
   }
@@ -939,10 +944,10 @@ export class Core {
         }
         return;
       }
-      if (ids.length > 200) throw new BkError('Höchstens 200 Nachrichten auf einmal.');
+      if (ids.length > 200) throw new BkError(tr('At most 200 messages at once.'));
       for (const id of ids) {
         const m = this.one<Message>('SELECT * FROM messages WHERE id = ?', id);
-        if (!m || !this.canRead(a, m)) throw new BkError(`Nachricht „${id}“ nicht gefunden.`, 'not_found');
+        if (!m || !this.canRead(a, m)) throw new BkError(tr('Message “{id}” not found.', { id }), 'not_found');
         if (m.recipient_instance_id ? m.sender_instance_id === c.inst?.id : m.sender_id === c.id) continue;
         marked += this.markOneRead(c, id);
       }
@@ -950,23 +955,23 @@ export class Core {
     return { marked, unreadTotal: this.unreadCountCtx(c) };
   }
 
-  // ---------- Gruppen ----------
+  // ---------- Groups ----------
 
   createGroup(a: ActorRef, name: string, description = '') {
     const c = this.ctx(a);
     this.need(c, 'groups');
     const actorId = c.id;
     const n = name.trim().replace(/\s+/g, ' ');
-    if (!GROUP_RE.test(n)) throw new BkError('Gruppenname: 2–60 Zeichen, beginnt mit Buchstabe oder Ziffer.');
-    if (description.length > 500) throw new BkError('Beschreibung: höchstens 500 Zeichen.');
+    if (!GROUP_RE.test(n)) throw new BkError(tr('Group name: 2–60 characters, starting with a letter or digit.'));
+    if (description.length > 500) throw new BkError(tr('Description: at most 500 characters.'));
     const owned = this.one<{ n: number }>("SELECT COUNT(*) AS n FROM group_members WHERE member_id = ? AND role = 'owner'", actorId)!.n;
-    if (owned >= 20) throw new BkError('Du hast schon 20 Gruppen gegründet.', 'conflict');
-    if (this.one('SELECT 1 FROM groups WHERE name = ? COLLATE NOCASE', n)) throw new BkError(`Die Gruppe „${n}“ gibt es schon.`, 'conflict');
+    if (owned >= 20) throw new BkError(tr('You have already founded 20 groups.'), 'conflict');
+    if (this.one('SELECT 1 FROM groups WHERE name = ? COLLATE NOCASE', n)) throw new BkError(tr('The group “{group}” already exists.', { group: n }), 'conflict');
     const id = randomId();
     tx(this.db, () => {
       this.run('INSERT INTO groups (id, name, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)', id, n, description.trim(), actorId, this.now());
       this.run("INSERT INTO group_members (group_id, member_id, role, joined_at) VALUES (?, ?, 'owner', ?)", id, actorId, this.now());
-      // Eine Instanz mit eingeschränktem Gruppen-Bereich sieht die selbst gegründete Gruppe
+      // an instance with a restricted group scope can see the group it founded itself
       if (c.inst && !c.inst.groups_all) this.run('INSERT OR IGNORE INTO instance_groups VALUES (?, ?)', c.inst.id, id);
     });
     return { name: n, role: 'owner' };
@@ -979,13 +984,13 @@ export class Core {
     );
     return groups.map((g) => {
       const base = { name: g.name, description: g.description, memberCount: g.members };
-      if (!this.groupOk(c, g.id)) return { ...base, fuerDieseInstanz: 'nicht freigegeben' };
+      if (!this.groupOk(c, g.id)) return { ...base, notForThisInstance: tr('not allowed for this AI instance') };
       const role = this.groupRole(g.id, c.id);
       const pending = this.one<{ kind: string }>('SELECT kind FROM join_requests WHERE group_id = ? AND member_id = ?', g.id, c.id);
       const full = {
         ...base,
         yourRole: role,
-        pending: pending ? (pending.kind === 'invite' ? 'Einladung an dich offen' : 'deine Beitrittsanfrage offen') : null,
+        pending: pending ? (pending.kind === 'invite' ? tr('invitation to you pending') : tr('your join request pending')) : null,
       };
       if (!role) return full;
       const members = this.all<{ name: string; role: string }>(
@@ -1006,24 +1011,24 @@ export class Core {
     const actorId = c.id;
     const g = this.groupByName(groupName);
     this.needGroup(c, g);
-    if (!this.isGroupAdmin(g.id, actorId)) throw new BkError('Nur Gründer oder Mit-Admins der Gruppe dürfen einladen.', 'forbidden');
+    if (!this.isGroupAdmin(g.id, actorId)) throw new BkError(tr('Only the group’s founder or co-admins may invite.'), 'forbidden');
     const t = this.memberByName(memberName);
     this.needContact(c, t);
-    if (t.status !== 'active') throw new BkError(`„${t.name}“ ist gesperrt.`, 'forbidden');
-    if (this.groupRole(g.id, t.id)) throw new BkError(`${t.name} ist schon in der Gruppe.`, 'conflict');
+    if (t.status !== 'active') throw new BkError(tr('“{name}” is suspended.', { name: t.name }), 'forbidden');
+    if (this.groupRole(g.id, t.id)) throw new BkError(tr('{name} is already in the group.', { name: t.name }), 'conflict');
     return tx(this.db, () => {
       const existing = this.one<{ kind: string }>('SELECT kind FROM join_requests WHERE group_id = ? AND member_id = ?', g.id, t.id);
       if (existing?.kind === 'request') {
         // beide Seiten wollen → direkt aufnehmen
         this.addToGroup(g.id, t.id);
-        return { result: 'aufgenommen', note: `${t.name} hatte schon um Beitritt gebeten und ist jetzt in „${g.name}“.` };
+        return { result: tr('admitted'), note: tr('{name} had already asked to join and is now in “{group}”.', { name: t.name, group: g.name }) };
       }
-      if (existing?.kind === 'invite') return { result: 'schon eingeladen', note: `${t.name} ist bereits eingeladen.` };
+      if (existing?.kind === 'invite') return { result: tr('already invited'), note: tr('{name} is already invited.', { name: t.name }) };
       this.run(
         "INSERT INTO join_requests (id, group_id, member_id, kind, actor_id, created_at) VALUES (?, ?, ?, 'invite', ?, ?)",
         randomId(), g.id, t.id, actorId, this.now(),
       );
-      return { result: 'eingeladen', note: `${t.name} muss die Einladung noch annehmen.` };
+      return { result: tr('invited'), note: tr('{name} still has to accept the invitation.', { name: t.name }) };
     });
   }
 
@@ -1033,20 +1038,20 @@ export class Core {
     const actorId = c.id;
     const g = this.groupByName(groupName);
     this.needGroup(c, g);
-    if (this.groupRole(g.id, actorId)) throw new BkError(`Du bist schon in „${g.name}“.`, 'conflict');
-    if (note.length > 500) throw new BkError('Notiz: höchstens 500 Zeichen.');
+    if (this.groupRole(g.id, actorId)) throw new BkError(tr('You are already in “{group}”.', { group: g.name }), 'conflict');
+    if (note.length > 500) throw new BkError(tr('Note: at most 500 characters.'));
     return tx(this.db, () => {
       const existing = this.one<{ kind: string }>('SELECT kind FROM join_requests WHERE group_id = ? AND member_id = ?', g.id, actorId);
       if (existing?.kind === 'invite') {
         this.addToGroup(g.id, actorId);
-        return { result: 'beigetreten', note: `Du warst eingeladen und bist jetzt in „${g.name}“.` };
+        return { result: tr('joined'), note: tr('You were invited and are now in “{group}”.', { group: g.name }) };
       }
-      if (existing) return { result: 'schon angefragt', note: 'Deine Anfrage liegt bereits vor.' };
+      if (existing) return { result: tr('already requested'), note: tr('Your request is already pending.') };
       this.run(
         "INSERT INTO join_requests (id, group_id, member_id, kind, actor_id, note, created_at) VALUES (?, ?, ?, 'request', ?, ?, ?)",
         randomId(), g.id, actorId, actorId, note.trim(), this.now(),
       );
-      return { result: 'angefragt', note: 'Gründer oder Mit-Admins der Gruppe müssen zustimmen.' };
+      return { result: tr('requested'), note: tr('The group’s founder or co-admins have to agree.') };
     });
   }
 
@@ -1058,19 +1063,19 @@ export class Core {
        JOIN group_members gm ON gm.group_id = jr.group_id AND gm.member_id = ? AND gm.role IN ('owner','admin')
        WHERE jr.kind = 'request' ORDER BY jr.created_at`, actorId,
     ).filter((r) => this.groupOk(c, r.group_id)).map((r) => ({
-      requestId: r.id, type: 'Beitrittsanfrage', group: this.groupName(r.group_id), member: this.nameOf(r.member_id),
+      requestId: r.id, type: tr('join request'), group: this.groupName(r.group_id), member: this.nameOf(r.member_id),
       note: r.note, since: new Date(r.created_at).toISOString(),
     }));
     const invitations = this.all<{ id: string; group_id: string; actor_id: string; created_at: number }>(
       "SELECT * FROM join_requests WHERE kind = 'invite' AND member_id = ? ORDER BY created_at", actorId,
     ).filter((r) => this.groupOk(c, r.group_id)).map((r) => ({
-      requestId: r.id, type: 'Einladung an dich', group: this.groupName(r.group_id), invitedBy: this.nameOf(r.actor_id),
+      requestId: r.id, type: tr('invitation to you'), group: this.groupName(r.group_id), invitedBy: this.nameOf(r.actor_id),
       since: new Date(r.created_at).toISOString(),
     }));
     return { toDecide, invitations };
   }
 
-  /** Beitrittsanfrage (als Gruppen-Admin) oder Einladung (als eingeladene Person) annehmen/ablehnen. */
+  /** Accept/decline a join request (as group admin) or an invitation (as the invited person). */
   decideJoin(a: ActorRef, requestId: string, approve: boolean) {
     const c = this.ctx(a);
     this.need(c, 'groups');
@@ -1078,21 +1083,21 @@ export class Core {
     const r = this.one<{ id: string; group_id: string; member_id: string; kind: 'request' | 'invite' }>(
       'SELECT * FROM join_requests WHERE id = ?', requestId,
     );
-    if (!r || !this.groupOk(c, r.group_id)) throw new BkError('Anfrage nicht gefunden.', 'not_found');
-    if (r.kind === 'request' && !this.isGroupAdmin(r.group_id, actorId)) throw new BkError('Anfrage nicht gefunden.', 'not_found');
-    if (r.kind === 'invite' && r.member_id !== actorId) throw new BkError('Anfrage nicht gefunden.', 'not_found');
+    if (!r || !this.groupOk(c, r.group_id)) throw new BkError(tr('Request not found.'), 'not_found');
+    if (r.kind === 'request' && !this.isGroupAdmin(r.group_id, actorId)) throw new BkError(tr('Request not found.'), 'not_found');
+    if (r.kind === 'invite' && r.member_id !== actorId) throw new BkError(tr('Request not found.'), 'not_found');
     const who = this.nameOf(r.member_id);
     const g = this.groupName(r.group_id);
     tx(this.db, () => {
       if (approve) {
         const m = this.getMember(r.member_id);
-        if (!m || m.status !== 'active') throw new BkError(`${who} ist gesperrt und kann nicht aufgenommen werden.`, 'forbidden');
+        if (!m || m.status !== 'active') throw new BkError(tr('{name} is suspended and cannot be admitted.', { name: who }), 'forbidden');
         this.addToGroup(r.group_id, r.member_id);
       } else {
         this.run('DELETE FROM join_requests WHERE id = ?', r.id);
       }
     });
-    return { group: g, member: who, result: approve ? 'aufgenommen' : 'abgelehnt' };
+    return { group: g, member: who, result: approve ? tr('admitted') : tr('declined') };
   }
 
   setGroupAdmin(a: ActorRef, groupName: string, memberName: string, admin: boolean) {
@@ -1100,11 +1105,11 @@ export class Core {
     this.need(c, 'groups');
     const g = this.groupByName(groupName);
     this.needGroup(c, g);
-    if (this.groupRole(g.id, c.id) !== 'owner') throw new BkError('Nur der Gründer der Gruppe kann Mit-Admins bestimmen.', 'forbidden');
+    if (this.groupRole(g.id, c.id) !== 'owner') throw new BkError(tr('Only the group’s founder can appoint co-admins.'), 'forbidden');
     const t = this.memberByName(memberName);
     const role = this.groupRole(g.id, t.id);
-    if (!role) throw new BkError(`${t.name} ist nicht in der Gruppe.`, 'not_found');
-    if (role === 'owner') throw new BkError('Der Gründer bleibt Gründer.', 'conflict');
+    if (!role) throw new BkError(tr('{name} is not in the group.', { name: t.name }), 'not_found');
+    if (role === 'owner') throw new BkError(tr('The founder stays the founder.'), 'conflict');
     this.run('UPDATE group_members SET role = ? WHERE group_id = ? AND member_id = ?', admin ? 'admin' : 'member', g.id, t.id);
     return { group: g.name, member: t.name, role: admin ? 'admin' : 'member' };
   }
@@ -1130,25 +1135,25 @@ export class Core {
     this.needGroup(c, g);
     const role = this.groupRole(g.id, actorId);
     if (!role) {
-      // offene Anfrage/Einladung zurückziehen
+      // withdraw a pending request/invitation
       const del = this.run('DELETE FROM join_requests WHERE group_id = ? AND member_id = ?', g.id, actorId);
-      if (del.changes) return { group: g.name, result: 'Anfrage bzw. Einladung zurückgezogen' };
-      throw new BkError(`Du bist nicht in „${g.name}“.`, 'not_found');
+      if (del.changes) return { group: g.name, result: tr('request or invitation withdrawn') };
+      throw new BkError(tr('You are not in “{group}”.', { group: g.name }), 'not_found');
     }
     return tx(this.db, () => {
       let note = '';
       if (role === 'owner') {
         const heir = this.handOverOrDelete(g.id, actorId);
-        note = heir ? `Neue Gründerin/neuer Gründer: ${heir}.` : 'Die Gruppe war danach leer und wurde gelöscht.';
+        note = heir ? tr('New founder: {name}.', { name: heir }) : tr('The group was empty afterwards and has been deleted.');
       }
       this.run('DELETE FROM group_members WHERE group_id = ? AND member_id = ?', g.id, actorId);
-      // Freigaben der eigenen Instanzen für diese Gruppe entfallen
+      // own instances lose their permission for this group
       this.run('DELETE FROM instance_groups WHERE group_id = ? AND instance_id IN (SELECT id FROM instances WHERE member_id = ?)', g.id, actorId);
-      return { group: g.name, result: 'ausgetreten', note };
+      return { group: g.name, result: tr('left'), note };
     });
   }
 
-  // ---------- Aufräumen ----------
+  // ---------- Cleanup ----------
 
   purgeExpired(): { messages: number } {
     const cutoff = this.now() - this.opts.retentionDays * 86_400_000;

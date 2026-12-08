@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Holt main von GitHub, baut, testet und startet den Dienst neu.
-# Läuft als root über briefkasten-deploy.service (ausgelöst vom Webhook) oder von Hand.
+# Fetches main from GitHub, builds, tests and restarts the service.
+# Runs as root via briefkasten-deploy.service (triggered by the webhook) or by hand.
 set -euo pipefail
 APP=/opt/briefkasten/app
 TRIGGER=/var/lib/briefkasten/deploy/trigger
@@ -11,15 +11,15 @@ want=""
 
 runuser -u briefkasten -- git fetch --quiet origin main
 if [ -n "$want" ] && [ "$(runuser -u briefkasten -- git rev-parse origin/main)" != "$want" ]; then
-  echo "origin/main ist nicht $want – trotzdem den aktuellen Stand von main deployen."
+  echo "origin/main is not $want – deploying the current main anyway."
 fi
 old=$(runuser -u briefkasten -- git rev-parse HEAD)
 runuser -u briefkasten -- git reset --quiet --hard origin/main
-runuser -u briefkasten -- git clean -fdq   # nicht versionierte Reste weg (node_modules/dist bleiben, sind ignoriert)
+runuser -u briefkasten -- git clean -fdq   # remove untracked leftovers (node_modules/dist stay, they are ignored)
 new=$(runuser -u briefkasten -- git rev-parse HEAD)
 
 if ! runuser -u briefkasten -- bash -c 'npm ci --no-audit --no-fund --loglevel=error && npm run --silent build && npm test --silent'; then
-  echo "Bauen/Tests fehlgeschlagen – zurück auf $old."
+  echo "Build/tests failed – back to $old."
   runuser -u briefkasten -- git reset --quiet --hard "$old"
   runuser -u briefkasten -- bash -c 'npm ci --no-audit --no-fund --loglevel=error && npm run --silent build'
   exit 1

@@ -7,7 +7,7 @@ export function makeCore(now = () => Date.now()) {
   return { db, core };
 }
 
-/** Admin + zwei eingeladene Mitglieder. */
+/** Admin + three invited members. */
 export async function seed(core: Core) {
   const adminCode = core.createBootstrapInvite();
   const admin = await core.redeemInvite(adminCode, 'Admin', 'admin-passwort-123');

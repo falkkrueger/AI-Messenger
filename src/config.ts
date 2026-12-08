@@ -1,4 +1,4 @@
-// Konfiguration ausschließlich aus Umgebungsvariablen. Keine Secrets im Code.
+// Configuration comes only from environment variables. No secrets in the code.
 
 export interface Config {
   publicUrl: URL; // z. B. https://briefkasten.example.org
@@ -13,13 +13,14 @@ export interface Config {
   deployWebhookSecret?: string;
   deployTriggerDir?: string;
   trustProxy: boolean;
+  language: string; // en (default) | de
 }
 
 function num(name: string, def: number): number {
   const v = process.env[name];
   if (v === undefined || v === '') return def;
   const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) throw new Error(`Umgebungsvariable ${name} ist keine positive Zahl`);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`Environment variable ${name} is not a positive number`);
   return n;
 }
 
@@ -38,5 +39,6 @@ export function loadConfig(env = process.env): Config {
     deployWebhookSecret: env.DEPLOY_WEBHOOK_SECRET || undefined,
     deployTriggerDir: env.DEPLOY_TRIGGER_DIR || undefined,
     trustProxy: env.TRUST_PROXY !== '0',
+    language: (env.LANGUAGE ?? 'en').toLowerCase(),
   };
 }

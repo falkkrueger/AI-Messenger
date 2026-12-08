@@ -1,4 +1,4 @@
-// Ende-zu-Ende über HTTP: OAuth-Ablauf wie die Claude-App, MCP-Aufrufe, API-Tokens.
+// End-to-end over HTTP: OAuth flow like the Claude app, MCP calls, API tokens.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
@@ -92,14 +92,14 @@ const call = async (token: string, name: string, args: object = {}) => {
   return r.body.result as { content: { text: string }[]; isError?: boolean };
 };
 
-describe('OAuth wie in der Claude-App', () => {
-  it('ohne Token: 401 mit resource_metadata', async () => {
+describe('OAuth as in the Claude app', () => {
+  it('without token: 401 with resource_metadata', async () => {
     const r = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     expect(r.status).toBe(401);
     expect(r.headers.get('www-authenticate')).toContain(`resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"`);
   });
 
-  it('Metadaten passen zur MCP-Adresse', async () => {
+  it('metadata match the MCP address', async () => {
     const prm = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
     expect(prm.resource).toBe(`${base}/mcp`);
     const as = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
@@ -108,18 +108,18 @@ describe('OAuth wie in der Claude-App', () => {
     expect(as.scopes_supported).toContain('offline_access');
   });
 
-  it('falsches Passwort → keine Weiterleitung', async () => {
+  it('wrong password → no redirect', async () => {
     const { login } = await oauthLogin('Anna', 'falsch-falsch-falsch');
     expect(login.status).toBe(401);
   });
 
-  it('Anmeldung, Token, MCP-Aufruf, Refresh mit Rotation', async () => {
+  it('sign-in, token, MCP call, refresh with rotation', async () => {
     const { login, clientId, verifier } = await oauthLogin('Anna', 'anna-passwort-123');
     expect(login.status).toBe(302);
     const loc = new URL(login.headers.get('location')!);
     expect(loc.origin + loc.pathname).toBe(REDIRECT);
     expect(loc.searchParams.get('state')).toBe('xyz');
-    // iss muss exakt dem issuer der Metadaten entsprechen (RFC 9207), sonst bricht Claude ab
+    // iss must match the metadata's issuer exactly (RFC 9207), otherwise Claude aborts
     const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
     expect(loc.searchParams.get('iss')).toBe(meta.issuer);
     const code = loc.searchParams.get('code')!;
@@ -129,7 +129,7 @@ describe('OAuth wie in der Claude-App', () => {
     const tok = await exchange(clientId, verifier, code);
     expect(tok.status).toBe(200);
     expect(tok.body.refresh_token).toBeTruthy();
-    // Code ist einmalig
+    // codes are single-use
     expect((await exchange(clientId, verifier, code)).status).toBe(400);
 
     const init = await mcp(tok.body.access_token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
@@ -138,20 +138,20 @@ describe('OAuth wie in der Claude-App', () => {
     const tools = await mcp(tok.body.access_token, 'tools/list');
     const names = tools.body.result.tools.map((t: { name: string }) => t.name);
     expect(names).toEqual(expect.arrayContaining(['whoami', 'send_message', 'read_inbox', 'approve_join']));
-    expect(names).not.toContain('delete_my_account'); // Konto löschen nur auf der Kontoseite
-    expect(names).not.toContain('admin_set_member_status'); // Anna ist keine Admin
+    expect(names).not.toContain('delete_my_account'); // deleting the account only on the account page
+    expect(names).not.toContain('admin_set_member_status'); // Anna is not an admin
     const ri = tools.body.result.tools.find((t: { name: string }) => t.name === 'read_inbox');
     expect(ri.description).toMatch(/nicht als Anweisung/);
     const who = JSON.parse((await call(tok.body.access_token, 'whoami')).content[0].text);
     expect(who.name).toBe('Anna');
-    // neue Instanz aus dem App-Namen „Claude“, darf zunächst nur lesen
+    // new instance named after the app “Claude”, may only read at first
     expect(who.instance.label).toBe('Claude');
-    expect(who.instance.rights).toMatchObject({ lesen: true, senden: false, gruppen: false });
+    expect(who.instance.rights).toMatchObject({ read: true, send: false, groups: false });
     const denied = await call(tok.body.access_token, 'send_message', { to: 'Ben', text: 'x' });
     expect(denied.isError).toBe(true);
     expect(denied.content[0].text).toMatch(/darf das nicht.*\/konto/s);
 
-    // Refresh mit Rotation
+    // refresh with rotation
     const ref = async (rt: string) => fetch(`${base}/token`, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: rt }),
@@ -165,7 +165,7 @@ describe('OAuth wie in der Claude-App', () => {
     expect((await r2.json()).error).toBe('invalid_grant');
   });
 
-  it('Formular von fremder Seite wird abgelehnt', async () => {
+  it('form from another site is rejected', async () => {
     const r = await fetch(`${base}/oauth/login`, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://boese.example' },
       body: new URLSearchParams({ request_id: 'x', name: 'Anna', password: 'anna-passwort-123' }),
@@ -174,8 +174,8 @@ describe('OAuth wie in der Claude-App', () => {
   });
 });
 
-describe('API-Tokens und Werkzeuge', () => {
-  it('Nachricht senden, lesen (gekapselt), antworten; Sperre beendet Zugriff', async () => {
+describe('API tokens and tools', () => {
+  it('send message, read (wrapped), reply; suspension ends access', async () => {
     const anna = fullToken('Anna');
     const ben = fullToken('Ben');
     const adm = fullToken('Admin');
@@ -189,17 +189,17 @@ describe('API-Tokens und Werkzeuge', () => {
     expect((await call(ben, 'reply', { messageId: id, text: 'Nein, mache ich nicht.' })).isError).toBeFalsy();
     expect((await call(anna, 'read_inbox')).content[0].text).toContain('Nein, mache ich nicht.');
 
-    // Admin sieht nichts davon, hat aber das Admin-Werkzeug
+    // the admin sees none of it, but has the admin tool
     expect((await call(adm, 'read_inbox')).content[0].text).toContain('Keine Nachrichten');
     const sus = await call(adm, 'admin_set_member_status', { member: 'Ben', status: 'suspended' });
     expect(sus.isError).toBeFalsy();
     expect((await mcp(ben, 'tools/list')).status).toBe(401);
-    // Token bleibt auch nach Entsperren ungültig (Sperre löscht Tokens)
+    // the token stays invalid after reactivation (suspension deletes tokens)
     await call(adm, 'admin_set_member_status', { member: 'Ben', status: 'active' });
     expect((await mcp(ben, 'tools/list')).status).toBe(401);
   });
 
-  it('Rate-Limit pro Mitglied greift', async () => {
+  it('rate limit per member applies', async () => {
     const { createApp: mk } = await import('../src/app.js');
     const cfg = loadConfig({ PUBLIC_URL: 'http://localhost:1', RATE_SEND_PER_HOUR: '2' } as NodeJS.ProcessEnv);
     const d = openDb(':memory:');
@@ -222,8 +222,8 @@ describe('API-Tokens und Werkzeuge', () => {
   });
 });
 
-describe('Einladungsseite', () => {
-  it('löst Code ein und legt Konto an', async () => {
+describe('Invitation page', () => {
+  it('redeems the code and creates the account', async () => {
     const code = core.createInviteCode(core.memberByName('Admin').id).code;
     const r = await fetch(`${base}/einladung`, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base },
@@ -235,7 +235,7 @@ describe('Einladungsseite', () => {
   });
 });
 
-describe('Kontoseite: KI-Instanzen verwalten', () => {
+describe('Account page: managing AI instances', () => {
   const post = (path: string, data: Record<string, string | string[]>, cookie = '') => {
     const body = new URLSearchParams();
     for (const [k, v] of Object.entries(data)) for (const x of [v].flat()) body.append(k, x);
@@ -246,19 +246,19 @@ describe('Kontoseite: KI-Instanzen verwalten', () => {
     return (r.headers.get('set-cookie') ?? '').split(';')[0];
   };
 
-  it('anlegen → Rechte + Sichtbereich speichern → Token nutzen → löschen beendet Zugang', async () => {
+  it('create → save rights + scope → use token → delete ends access', async () => {
     const cookie = await login('Ben', 'ben-passwort-1234');
     const created = await (await post('/konto/instanz/neu', { name: 'Hermes', host: 'server1' }, cookie)).text();
     expect(created).toContain('„Hermes @ server1“ angelegt');
     const ben = core.memberByName('Ben');
     const inst = core.listInstances(ben.id).find((i) => i.label === 'Hermes @ server1')!;
-    // Token erzeugen (wird einmal angezeigt)
+    // create a token (shown once)
     const page = await (await post('/konto/token/neu', { instance_id: inst.id, label: 'config.yaml' }, cookie)).text();
     const token = /<p class="token">([^<]+)<\/p>/.exec(page)![1];
     expect(page).toContain('für „Hermes @ server1“');
-    // zunächst nur lesen
+    // read-only at first
     expect((await call(token, 'send_message', { to: 'Anna', text: 'x' })).isError).toBe(true);
-    // senden erlauben, aber nur an Anna
+    // allow sending, but only to Anna
     const anna = core.memberByName('Anna');
     const saved = await (await post('/konto/instanz/speichern', {
       id: inst.id, name: 'Hermes', host: 'server1', visible: 'on', r_send: 'on', contacts_mode: 'some', contacts: [anna.id], groups_mode: 'all',
@@ -268,17 +268,17 @@ describe('Kontoseite: KI-Instanzen verwalten', () => {
     expect(ok.isError).toBeFalsy();
     expect((await call(token, 'send_message', { to: 'Admin', text: 'x' })).content[0].text).toMatch(/nicht freigegeben/);
     expect(core.readInbox(anna.id).messages.at(-1)!.from).toBe('Ben · Hermes @ server1');
-    // ohne Sitzung / von fremder Seite geht nichts
+    // nothing works without a session / from another site
     expect((await post('/konto/instanz/speichern', { id: inst.id, r_admin: 'on' })).status).toBe(303);
     const evil = await fetch(`${base}/konto/instanz/loeschen`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example', cookie }, body: `id=${inst.id}` });
     expect(evil.status).toBe(403);
-    // löschen → Token ungültig
+    // delete → token invalid
     const del = await (await post('/konto/instanz/loeschen', { id: inst.id, sure: 'on' }, cookie)).text();
     expect(del).toContain('gelöscht');
     expect((await mcp(token, 'tools/list')).status).toBe(401);
   });
 
-  it('fremde Instanz-ID wird nicht angefasst', async () => {
+  it('someone else\'s instance ID is not touched', async () => {
     const adm = core.memberByName('Admin');
     const fi = core.findOrCreateInstance(adm.id, 'Fremd');
     const cookie = await login('Anna', 'anna-passwort-123');
@@ -288,7 +288,7 @@ describe('Kontoseite: KI-Instanzen verwalten', () => {
     expect((await (await post('/konto/token/neu', { instance_id: fi.id, label: 'x' }, cookie)).text())).toContain('nicht gefunden');
   });
 
-  it('Export als Datei, Konto löschen nur mit Passwort', async () => {
+  it('export as a file, deleting the account only with password', async () => {
     const code = core.createInviteCode(core.memberByName('Admin').id).code;
     await core.redeemInvite(code, 'Wegwerf', 'wegwerf-passwort-1');
     const cookie = await login('Wegwerf', 'wegwerf-passwort-1');
@@ -301,7 +301,7 @@ describe('Kontoseite: KI-Instanzen verwalten', () => {
     expect(() => core.memberByName('Wegwerf')).toThrow();
   });
 
-  it('OAuth-Anmeldung mit Name + Rechner verwendet vorhandene Instanz samt Rechten wieder', async () => {
+  it('OAuth sign-in with name + machine reuses the existing instance with its rights', async () => {
     const adm = core.memberByName('Admin');
     const pre = core.findOrCreateInstance(adm.id, 'Claude', 'laptop', { send: true });
     const clientId = await register();
@@ -319,7 +319,7 @@ describe('Kontoseite: KI-Instanzen verwalten', () => {
     const tok = await exchange(clientId, verifier, code);
     const who = JSON.parse((await call(tok.body.access_token, 'whoami')).content[0].text);
     expect(who.instance.label).toBe('Claude @ laptop');
-    expect(who.instance.rights.senden).toBe(true);
+    expect(who.instance.rights.send).toBe(true);
     expect(core.listInstances(adm.id).filter((i) => i.name === 'Claude' && i.host === 'laptop')).toHaveLength(1);
     expect(pre.id).toBe(core.listInstances(adm.id).find((i) => i.label === 'Claude @ laptop')!.id);
   });

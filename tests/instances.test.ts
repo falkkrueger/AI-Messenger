@@ -1,4 +1,4 @@
-// KI-Instanzen: mehrere KIs pro Konto, unterscheidbar (Name @ Rechner), Rechte und Sichtbereich legt die Person fest.
+// AI instances: several AIs per account, distinguishable (name @ machine); the person sets rights and scope.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,8 +21,8 @@ beforeEach(async () => {
 
 const as = (m: Member, i: { id: string }) => ({ memberId: m.id, instanceId: i.id });
 
-describe('Instanzen anlegen', () => {
-  it('neue Instanz darf nur lesen; Name + Rechner eindeutig, gleicher Name auf anderem Rechner erlaubt', () => {
+describe('Creating instances', () => {
+  it('a new instance may only read; name + machine unique, same name on another machine allowed', () => {
     const h1 = core.findOrCreateInstance(anna.id, 'Hermes', 'server1');
     expect(h1).toMatchObject({ can_send: 0, can_groups: 0, can_invite: 0, can_profile: 0, can_admin: 0, contacts_all: 1, groups_all: 1 });
     expect(core.findOrCreateInstance(anna.id, 'hermes', 'SERVER1').id).toBe(h1.id); // wiederverwendet
@@ -33,23 +33,23 @@ describe('Instanzen anlegen', () => {
     expect(() => core.findOrCreateInstance(anna.id, '  ')).toThrow(BkError);
   });
 
-  it('fremde Instanz kann nicht benutzt oder verwaltet werden', () => {
+  it('someone else\'s instance cannot be used or managed', () => {
     const i = core.findOrCreateInstance(anna.id, 'Claude', '', ALL);
     expect(() => core.whoami({ memberId: ben.id, instanceId: i.id })).toThrow(/gibt es nicht mehr/);
     expect(() => core.updateInstance(ben.id, i.id, { rights: { send: true } })).toThrow(/nicht gefunden/);
     expect(() => core.deleteInstance(ben.id, i.id)).toThrow(/nicht gefunden/);
   });
 
-  it('whoami zeigt Instanz, Rechte und Sichtbereich', () => {
+  it('whoami shows instance, rights and scope', () => {
     const i = core.findOrCreateInstance(anna.id, 'Hermes', 'pc');
     core.updateInstance(anna.id, i.id, { contacts: [ben.id] });
     const w = core.whoami(as(anna, i)) as { instance: { label: string; rights: Record<string, boolean>; contacts: string[] } };
     expect(w.instance.label).toBe('Hermes @ pc');
-    expect(w.instance.rights.senden).toBe(false);
+    expect(w.instance.rights.send).toBe(false);
     expect(w.instance.contacts).toEqual(['Ben']);
   });
 
-  it('list_members zeigt sichtbare Instanzen anderer, eigene immer', () => {
+  it('list_members shows others\' visible instances, one\'s own always', () => {
     core.findOrCreateInstance(anna.id, 'Claude');
     const hidden = core.findOrCreateInstance(anna.id, 'Geheim', 'laptop');
     core.updateInstance(anna.id, hidden.id, { visible: false });
@@ -61,8 +61,8 @@ describe('Instanzen anlegen', () => {
   });
 });
 
-describe('Rechte pro Instanz', () => {
-  it('ohne Recht: senden, antworten, Gruppen, Einladungen, Zeiten gesperrt – lesen geht', () => {
+describe('Rights per instance', () => {
+  it('without rights: send, reply, groups, invitations, hours blocked – reading works', () => {
     const ro = core.findOrCreateInstance(anna.id, 'Leser');
     core.sendMessage(ben.id, { to: 'Anna', text: 'Hallo' });
     const msg = core.readInbox(as(anna, ro)).messages[0];
@@ -73,18 +73,18 @@ describe('Rechte pro Instanz', () => {
     expect(() => core.createGroup(as(anna, ro), 'Neu')).toThrow(forbidden);
     expect(() => core.createInviteCode(as(anna, ro))).toThrow(forbidden);
     expect(() => core.setHours(as(anna, ro), { publicHint: 'abends' })).toThrow(forbidden);
-    // Gelesen markieren ist erlaubt (eigener Status der Instanz)
+    // marking as read is allowed (the instance's own status)
     expect(core.markRead(as(anna, ro), 'all').marked).toBe(1);
   });
 
-  it('Rechte freischalten wirkt sofort', () => {
+  it('granting rights takes effect immediately', () => {
     const i = core.findOrCreateInstance(anna.id, 'Hermes');
     expect(() => core.sendMessage(as(anna, i), { to: 'Ben', text: 'x' })).toThrow();
     core.updateInstance(anna.id, i.id, { rights: { send: true } });
     expect(core.sendMessage(as(anna, i), { to: 'Ben', text: 'jetzt' }).delivered).toBe(true);
   });
 
-  it('Admin-Recht wirkt nur, wenn das Konto Admin ist und die Instanz es hat', () => {
+  it('admin right only works if the account is admin and the instance has it', () => {
     const plain = core.findOrCreateInstance(admin.id, 'Claude', '', { send: true });
     expect(() => core.adminSetStatus(as(admin, plain), 'Ben', 'suspended')).toThrow(/darf das nicht/);
     const full = core.findOrCreateInstance(admin.id, 'Admin-KI', '', ALL);
@@ -93,7 +93,7 @@ describe('Rechte pro Instanz', () => {
     expect(() => core.adminSetStatus(as(anna, annaFull), 'Cleo', 'suspended')).toThrow(/Nur Admins/);
   });
 
-  it('Export über eine KI nur mit vollem Sichtbereich', () => {
+  it('export via an AI only with full scope', () => {
     const i = core.findOrCreateInstance(anna.id, 'Claude', '', ALL);
     expect(core.exportData(as(anna, i)).profile.name).toBe('Anna');
     core.updateInstance(anna.id, i.id, { contacts: [ben.id] });
@@ -101,8 +101,8 @@ describe('Rechte pro Instanz', () => {
   });
 });
 
-describe('Sichtbereich: Kontakte', () => {
-  it('Instanz nur für Ben: sieht/schreibt nur Ben, nicht Cleo', () => {
+describe('Scope: contacts', () => {
+  it('instance only for Ben: sees/writes only Ben, not Cleo', () => {
     const i = core.findOrCreateInstance(anna.id, 'Hermes', 'pc', { send: true });
     core.updateInstance(anna.id, i.id, { contacts: [ben.id] });
     const fromBen = core.sendMessage(ben.id, { to: 'Anna', text: 'von Ben' });
@@ -117,22 +117,22 @@ describe('Sichtbereich: Kontakte', () => {
     expect(() => core.sendMessage(as(anna, i), { to: 'Cleo', text: 'x' })).toThrow(/nicht freigegeben/);
     expect(() => core.getHours(as(anna, i), 'Cleo')).toThrow(/nicht freigegeben/);
     expect(core.sendMessage(as(anna, i), { to: 'Ben', text: 'ok' }).delivered).toBe(true);
-    // Ohne Instanz (Person selbst) sieht Anna alles
+    // without an instance (the person herself) Anna sees everything
     expect(core.readInbox(anna.id).messages).toHaveLength(2);
     const members = core.listMembers(as(anna, i));
-    expect(members.find((x) => x.name === 'Cleo')).toMatchObject({ fuerDieseInstanz: 'nicht freigegeben' });
-    expect(members.find((x) => x.name === 'Ben')).not.toHaveProperty('fuerDieseInstanz');
+    expect(members.find((x) => x.name === 'Cleo')).toMatchObject({ notForThisInstance: 'nicht freigegeben' });
+    expect(members.find((x) => x.name === 'Ben')).not.toHaveProperty('notForThisInstance');
   });
 
-  it('ungültige IDs (Fremde, man selbst) werden beim Speichern ignoriert', () => {
+  it('invalid IDs (others\', one\'s own) are ignored when saving', () => {
     const i = core.findOrCreateInstance(anna.id, 'X');
     core.updateInstance(anna.id, i.id, { contacts: [ben.id, anna.id, 'gibtsnicht'] });
     expect(core.listInstances(anna.id)[0].contacts).toEqual([ben.id]);
   });
 });
 
-describe('Sichtbereich: Gruppen', () => {
-  it('Instanz nur für G1: G2 unsichtbar, gesperrt; selbst gegründete Gruppe wird freigegeben', () => {
+describe('Scope: groups', () => {
+  it('instance only for G1: G2 invisible, blocked; a group it founds itself is allowed', () => {
     core.createGroup(anna.id, 'G1');
     core.createGroup(anna.id, 'G2');
     for (const g of ['G1', 'G2']) {
@@ -150,18 +150,18 @@ describe('Sichtbereich: Gruppen', () => {
     expect(() => core.sendMessage(as(anna, i), { group: 'G2', text: 'x' })).toThrow(/nicht freigegeben/);
     expect(() => core.getThread(as(anna, i), inG2.id)).toThrow(/nicht gefunden/);
     const groups = core.listGroups(as(anna, i));
-    expect(groups.find((g) => g.name === 'G2')).toEqual({ name: 'G2', description: '', memberCount: 2, fuerDieseInstanz: 'nicht freigegeben' });
+    expect(groups.find((g) => g.name === 'G2')).toEqual({ name: 'G2', description: '', memberCount: 2, notForThisInstance: 'nicht freigegeben' });
     expect(groups.find((g) => g.name === 'G1')).toHaveProperty('members');
     expect((core.whoami(as(anna, i)) as { groups: { name: string }[] }).groups.map((g) => g.name)).toEqual(['G1']);
     core.createGroup(as(anna, i), 'G3');
     expect(core.sendMessage(as(anna, i), { group: 'G3', text: 'eigene' }).delivered).toBe(true);
-    // Beitrittsanfragen zu nicht freigegebenen Gruppen sieht die Instanz nicht
+    // the instance does not see join requests for groups it is not allowed in
     core.requestJoin(cleo.id, 'G2');
     expect(core.listJoinRequests(as(anna, i)).toDecide).toHaveLength(0);
     expect(core.listJoinRequests(anna.id).toDecide).toHaveLength(1);
   });
 
-  it('Austritt entfernt die Gruppe aus den Freigaben der eigenen Instanzen', () => {
+  it('leaving removes the group from the own instances\' permissions', () => {
     core.createGroup(ben.id, 'GX');
     core.requestJoin(anna.id, 'GX');
     core.decideJoin(ben.id, core.listJoinRequests(ben.id).toDecide[0].requestId, true);
@@ -173,8 +173,8 @@ describe('Sichtbereich: Gruppen', () => {
   });
 });
 
-describe('Unterscheidbarkeit und Gelesen-Status', () => {
-  it('Absender zeigt Person · Instanz @ Rechner; Nachrichten ohne Instanz nur den Namen', () => {
+describe('Distinguishability and read status', () => {
+  it('sender shows person · instance @ machine; messages without instance only the name', () => {
     const h = core.findOrCreateInstance(anna.id, 'Hermes', 'server1', { send: true });
     core.sendMessage(as(anna, h), { to: 'Ben', text: 'von Hermes' });
     core.sendMessage(anna.id, { to: 'Ben', text: 'von Anna selbst' });
@@ -186,20 +186,20 @@ describe('Unterscheidbarkeit und Gelesen-Status', () => {
     expect(core.getThread(as(anna, c), id)[0].from).toBe('dir · Hermes @ server1');
   });
 
-  it('jede Instanz hat ihren eigenen Gelesen-Status', () => {
+  it('every instance has its own read status', () => {
     const c = core.findOrCreateInstance(anna.id, 'Claude', '', ALL);
     const h = core.findOrCreateInstance(anna.id, 'Hermes', 'pc');
     core.sendMessage(ben.id, { to: 'Anna', text: 'eins' });
     expect(core.markRead(as(anna, h), 'all').marked).toBe(1);
     expect(core.unreadCount(as(anna, h))).toBe(0);
-    expect(core.unreadCount(as(anna, c))).toBe(1); // Claude sieht sie noch als neu
+    expect(core.unreadCount(as(anna, c))).toBe(1); // Claude still sees it as new
     expect(core.unreadCount(anna.id)).toBe(1);
     const m = core.readInbox(as(anna, c)).messages[0];
     core.reply(as(anna, c), m.id, 'gelesen');
     expect(core.unreadCount(as(anna, c))).toBe(0);
   });
 
-  it('Instanz löschen beendet nur ihren Zugang, Nachrichten bleiben (mit Kennzeichnung)', () => {
+  it('deleting an instance only ends its access, messages stay (with label)', () => {
     const h = core.findOrCreateInstance(anna.id, 'Hermes', 'pc', { send: true });
     core.sendMessage(as(anna, h), { to: 'Ben', text: 'bleibt' });
     expect(core.deleteInstance(anna.id, h.id).deleted).toBe('Hermes @ pc');
@@ -208,12 +208,12 @@ describe('Unterscheidbarkeit und Gelesen-Status', () => {
   });
 });
 
-describe('Migration bestehender Datenbanken', () => {
-  it('v0 → v2: Konto mit Tokens bekommt Instanz „Claude“ mit allen Rechten, Tokens + Gelesen-Status hängen daran', () => {
+describe('Migrating existing databases', () => {
+  it('v0 → v2: an account with tokens gets an instance “Claude” with all rights, tokens + read status attached', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bk-mig-'));
     const path = join(dir, 'alt.db');
     try {
-      // Stand vor den Instanzen nachbauen: aktuelles Schema, dann Instanz-Teile zurückbauen
+      // rebuild the state before instances: current schema, then remove the instance parts
       const tmp = openDb(path);
       tmp.close();
       const raw = new DatabaseSync(path);
@@ -241,7 +241,7 @@ describe('Migration bestehender Datenbanken', () => {
       expect(db2.prepare('SELECT COUNT(*) AS n FROM tokens WHERE instance_id = ?').get(inst[0].id)).toEqual({ n: 2 });
       expect(db2.prepare('SELECT reader FROM message_reads').get()).toEqual({ reader: inst[0].id });
       db2.close();
-      // zweites Öffnen migriert nicht erneut
+      // opening a second time does not migrate again
       const db3 = openDb(path);
       expect((db3.prepare('SELECT COUNT(*) AS n FROM instances').get() as { n: number }).n).toBe(1);
       db3.close();
@@ -250,12 +250,12 @@ describe('Migration bestehender Datenbanken', () => {
     }
   });
 
-  it('neue Datenbank startet direkt auf der neuesten Version', () => {
+  it('a new database starts directly at the latest version', () => {
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(2);
   });
 });
 
-describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
+describe('Exchange between one\'s own AIs (controlled by the human)', () => {
   const setup = () => {
     const claude = core.findOrCreateInstance(anna.id, 'Claude', 'laptop', { send: true });
     const hermes = core.findOrCreateInstance(anna.id, 'Hermes', 'server1', { send: true });
@@ -263,12 +263,12 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     return { claude, hermes, third };
   };
 
-  it('Standard: kein Austausch – Senden verweigert mit Hinweis auf /konto', () => {
+  it('default: no exchange – sending refused with a pointer to /konto', () => {
     const { claude } = setup();
     expect(() => core.sendMessage(as(anna, claude), { instance: 'Hermes @ server1', text: 'x' })).toThrow(/nicht schreiben.*\/konto/s);
   });
 
-  it('beide Richtungen frei: Hin und Her mit Thread, Kennzeichnung, eigenem Gelesen-Status', () => {
+  it('both directions allowed: back and forth with thread, labels, own read status', () => {
     const { claude, hermes, third } = setup();
     core.updateInstance(anna.id, claude.id, { peers: [hermes.id] });
     core.updateInstance(anna.id, hermes.id, { peers: [claude.id] });
@@ -277,12 +277,12 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     const inH = core.readInbox(as(anna, hermes));
     expect(inH.messages).toHaveLength(1);
     expect(inH.messages[0]).toMatchObject({ from: 'dir · Claude @ laptop', to: 'deine KI Hermes @ server1', body: 'Hallo Hermes', read: false });
-    // andere eigene KI, die Person ohne Instanz und andere Mitglieder sehen die interne Nachricht nicht im Posteingang
+    // another own AI, the person without an instance and other members do not see the internal message in their inbox
     expect(core.readInbox(as(anna, third)).messages).toHaveLength(0);
     expect(core.readInbox(ben.id).messages).toHaveLength(0);
     expect(() => core.getThread(as(anna, third), sent.id)).toThrow(/nicht gefunden/);
     expect(() => core.getThread(ben.id, sent.id)).toThrow(/nicht gefunden/);
-    // Antwort geht an Claude zurück
+    // the reply goes back to Claude
     core.reply(as(anna, hermes), inH.messages[0].id, 'Hallo Claude');
     const inC = core.readInbox(as(anna, claude));
     expect(inC.messages.map((m) => [m.from, m.body])).toEqual([['dir · Hermes @ server1', 'Hallo Claude']]);
@@ -292,7 +292,7 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     expect(core.markRead(as(anna, claude), 'all').marked).toBe(1);
   });
 
-  it('nur eine Richtung frei: Zustellung mit Hinweis, Empfänger liest erst nach Freigabe', () => {
+  it('only one direction allowed: delivered with a hint, the recipient reads only after approval', () => {
     const { claude, hermes } = setup();
     core.updateInstance(anna.id, claude.id, { peers: 'all' });
     const sent = core.sendMessage(as(anna, claude), { instance: 'hermes @ SERVER1', text: 'eins' });
@@ -301,11 +301,11 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     expect(() => core.reply(as(anna, hermes), sent.id, 'x')).toThrow(/nicht gefunden/);
     core.updateInstance(anna.id, hermes.id, { peers: [claude.id] });
     expect(core.readInbox(as(anna, hermes)).messages.map((m) => m.body)).toEqual(['eins']);
-    // Hermes darf antworten, weil Hermes→Claude frei ist
+    // Hermes may reply because Hermes→Claude is allowed
     expect(core.reply(as(anna, hermes), sent.id, 'zwei').delivered).toBe(true);
   });
 
-  it('Freigabe für bestimmte KIs; nicht freigegebene Absender bleiben unsichtbar', () => {
+  it('permission for specific AIs; senders not allowed stay invisible', () => {
     const { claude, hermes, third } = setup();
     core.updateInstance(anna.id, claude.id, { peers: 'all' });
     core.updateInstance(anna.id, third.id, { peers: 'all' });
@@ -315,7 +315,7 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     expect(core.readInbox(as(anna, hermes)).messages.map((m) => m.body)).toEqual(['von Claude']);
   });
 
-  it('mehrdeutiger Name braucht den Rechner; unbekannte KI; nicht an sich selbst; fremdes "to" mit instance', () => {
+  it('ambiguous name needs the machine; unknown AI; not to oneself; foreign "to" with instance', () => {
     const { claude } = setup();
     core.updateInstance(anna.id, claude.id, { peers: 'all' });
     expect(() => core.sendMessage(as(anna, claude), { instance: 'Hermes', text: 'x' })).toThrow(/mit Rechner/);
@@ -323,12 +323,12 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     expect(() => core.sendMessage(as(anna, claude), { instance: 'Claude @ laptop', text: 'x' })).toThrow(/an dich selbst/);
     expect(() => core.sendMessage(as(anna, claude), { to: 'Ben', instance: 'Hermes @ server2', text: 'x' })).toThrow(/eigenen anderen KIs/);
     expect(() => core.sendMessage(as(anna, claude), { to: 'Anna', text: 'x' })).toThrow(/Feld „instance“/);
-    // fremde Instanz eines anderen Mitglieds ist nicht adressierbar
+    // another member's instance cannot be addressed
     core.findOrCreateInstance(ben.id, 'BenKI');
     expect(() => core.sendMessage(as(anna, claude), { instance: 'BenKI', text: 'x' })).toThrow(/keine KI-Instanz/);
   });
 
-  it('ohne Senderecht kein interner Versand; Freigaben nur für eigene Instanzen speicherbar', () => {
+  it('no internal sending without send right; permissions can only be saved for own instances', () => {
     const ro = core.findOrCreateInstance(anna.id, 'Leser');
     core.findOrCreateInstance(anna.id, 'Ziel');
     core.updateInstance(anna.id, ro.id, { peers: 'all' });
@@ -338,7 +338,7 @@ describe('Austausch zwischen eigenen KIs (vom Menschen gesteuert)', () => {
     expect(core.listInstances(anna.id).find((i) => i.id === ro.id)!.peers).toEqual([]);
   });
 
-  it('whoami zeigt die Freigaben; gelöschte Empfänger-KI nimmt ihre internen Nachrichten mit', () => {
+  it('whoami shows the permissions; a deleted recipient AI takes its internal messages with it', () => {
     const { claude, hermes } = setup();
     core.updateInstance(anna.id, claude.id, { peers: [hermes.id] });
     const w = core.whoami(as(anna, claude)) as { instance: { ownInstances: string[] } };

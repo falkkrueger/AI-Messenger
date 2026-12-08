@@ -46,8 +46,8 @@ CREATE TABLE IF NOT EXISTS group_members (
   PRIMARY KEY (group_id, member_id)
 );
 
--- kind = 'request': Mitglied möchte beitreten, Gruppen-Admin entscheidet.
--- kind = 'invite' : Gruppen-Admin lädt ein, eingeladene Person entscheidet.
+-- kind = 'request': member wants to join, a group admin decides.
+-- kind = 'invite' : a group admin invites, the invited person decides.
 CREATE TABLE IF NOT EXISTS join_requests (
   id         TEXT PRIMARY KEY,
   group_id   TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   expires_at   INTEGER NOT NULL
 );
 
--- kind: access (OAuth, kurzlebig), refresh (OAuth), api (persönliches Token)
+-- kind: access (OAuth, short-lived), refresh (OAuth), api (personal token)
 CREATE TABLE IF NOT EXISTS tokens (
   token_hash TEXT PRIMARY KEY,
   kind       TEXT NOT NULL CHECK (kind IN ('access','refresh','api')),
@@ -130,11 +130,11 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 `;
 
 /**
- * Schema-Versionen (PRAGMA user_version). Jede Migration läuft genau einmal, in einer Transaktion.
+ * Schema versions (PRAGMA user_version). Each migration runs exactly once, in a transaction.
  *
- * v1 – KI-Instanzen: Ein Konto (Mensch) hat mehrere Instanzen („Claude“, „Hermes @ server1“).
- *      Jedes Token gehört zu genau einer Instanz; Rechte und Sichtbereich legt der Mensch fest.
- *      Gelesen-Status pro Instanz; Nachrichten merken sich, von welcher Instanz sie kamen.
+ * v1 – AI instances: an account (human) has several instances (“Claude”, “Hermes @ server1”).
+ *      Every token belongs to exactly one instance; the human sets rights and scope.
+ *      Read status per instance; messages remember which instance they came from.
  */
 const MIGRATIONS: ((db: DB) => void)[] = [
   (db) => {
@@ -144,14 +144,14 @@ CREATE TABLE instances (
   member_id   TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   name        TEXT NOT NULL,
   host        TEXT NOT NULL DEFAULT '',
-  visible     INTEGER NOT NULL DEFAULT 1,  -- für andere Mitglieder in list_members sichtbar
-  can_send    INTEGER NOT NULL DEFAULT 0,  -- senden & antworten
-  can_groups  INTEGER NOT NULL DEFAULT 0,  -- Gruppen gründen, beitreten, einladen, freigeben, austreten
-  can_invite  INTEGER NOT NULL DEFAULT 0,  -- Einladungscodes erzeugen
-  can_profile INTEGER NOT NULL DEFAULT 0,  -- Öffnungszeiten ändern
-  can_admin   INTEGER NOT NULL DEFAULT 0,  -- Admin-Werkzeuge (nur wirksam, wenn das Konto Admin ist)
-  contacts_all INTEGER NOT NULL DEFAULT 1, -- 1 = alle Mitglieder, 0 = nur instance_contacts
-  groups_all   INTEGER NOT NULL DEFAULT 1, -- 1 = alle eigenen Gruppen, 0 = nur instance_groups
+  visible     INTEGER NOT NULL DEFAULT 1,  -- visible to other members in list_members
+  can_send    INTEGER NOT NULL DEFAULT 0,  -- send & reply
+  can_groups  INTEGER NOT NULL DEFAULT 0,  -- create, join, invite to, approve for, leave groups
+  can_invite  INTEGER NOT NULL DEFAULT 0,  -- create invite codes
+  can_profile INTEGER NOT NULL DEFAULT 0,  -- change opening hours
+  can_admin   INTEGER NOT NULL DEFAULT 0,  -- admin tools (only effective if the account is admin)
+  contacts_all INTEGER NOT NULL DEFAULT 1, -- 1 = all members, 0 = only instance_contacts
+  groups_all   INTEGER NOT NULL DEFAULT 1, -- 1 = all own groups, 0 = only instance_groups
   created_at  INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX idx_instances_unique ON instances(member_id, name COLLATE NOCASE, host COLLATE NOCASE);
@@ -171,7 +171,7 @@ ALTER TABLE tokens ADD COLUMN instance_id TEXT REFERENCES instances(id) ON DELET
 ALTER TABLE auth_codes ADD COLUMN instance_id TEXT REFERENCES instances(id) ON DELETE CASCADE;
 ALTER TABLE messages ADD COLUMN sender_label TEXT;
 
--- Gelesen-Status pro Instanz (reader = Instanz-ID, '' = ohne Instanz, z. B. CLI)
+-- read status per instance (reader = instance ID, '' = no instance, e.g. CLI)
 CREATE TABLE message_reads_new (
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -183,7 +183,7 @@ INSERT INTO message_reads_new (message_id, member_id, reader, read_at) SELECT me
 DROP TABLE message_reads;
 ALTER TABLE message_reads_new RENAME TO message_reads;
 `);
-    // Bestehende Verbindungen übernehmen: pro Konto mit Tokens eine Instanz „Claude“ mit allen Rechten.
+    // Take over existing connections: one instance “Claude” with all rights per account that has tokens.
     const owners = db.prepare('SELECT DISTINCT member_id FROM tokens').all() as { member_id: string }[];
     const now = Date.now();
     for (const { member_id } of owners) {
@@ -195,11 +195,11 @@ ALTER TABLE message_reads_new RENAME TO message_reads;
       db.prepare('UPDATE tokens SET instance_id = ? WHERE member_id = ?').run(id, member_id);
       db.prepare('UPDATE message_reads SET reader = ? WHERE member_id = ?').run(id, member_id);
     }
-    db.exec('DELETE FROM auth_codes'); // kurzlebig (5 min), ohne Instanz nicht mehr einlösbar
+    db.exec('DELETE FROM auth_codes'); // short-lived (5 min), cannot be redeemed without an instance
   },
-  // v2 – Austausch zwischen eigenen KI-Instanzen, vom Menschen pro Instanz gesteuert.
-  //      self_mode: none (Standard) | all | some (dann instance_peers). Senden A→B braucht A→B frei,
-  //      Lesen bei B braucht B→A frei. Interne Nachrichten tragen recipient_instance_id.
+  // v2 – exchange between one's own AI instances, controlled by the human per instance.
+  //      self_mode: none (default) | all | some (then instance_peers). Sending A→B needs A→B allowed,
+  //      reading at B needs B→A allowed. Internal messages carry recipient_instance_id.
   (db) => {
     db.exec(`
 ALTER TABLE instances ADD COLUMN self_mode TEXT NOT NULL DEFAULT 'none' CHECK (self_mode IN ('none','all','some'));

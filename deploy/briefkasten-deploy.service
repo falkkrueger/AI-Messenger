@@ -1,5 +1,5 @@
 [Unit]
-Description=Briefkasten: neuen Stand von GitHub holen, bauen, neu starten
+Description=AI Messenger: fetch the latest main from GitHub, build, restart
 
 [Service]
 Type=oneshot
