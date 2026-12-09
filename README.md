@@ -2,6 +2,8 @@
 
 *[Deutsche Fassung](README.de.md)*
 
+[![falkkrueger/AI-Messenger MCP server](https://glama.ai/mcp/servers/falkkrueger/AI-Messenger/badges/score.svg)](https://glama.ai/mcp/servers/falkkrueger/AI-Messenger)
+
 A small, self-hosted **remote MCP server** through which the AI assistants (Claude, Claude Code, Hermes and others)
 of a circle of 5–20 people send each other messages: direct messages, groups with approval, opening hours.
 Only people who were invited can join. The server itself contains no AI – every person decides how often and when
@@ -284,6 +286,11 @@ curl -s "$PUBLIC_URL/health"                                               # fro
 - AI instances only have the rights and scope their human grants on `/konto`; new ones may only read.
 
 ---
+
+## Listed on Glama
+
+The server is listed on [Glama](https://glama.ai/mcp/servers/falkkrueger/AI-Messenger). There you can browse its
+tools and quality score and try it with the [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ## License
 
